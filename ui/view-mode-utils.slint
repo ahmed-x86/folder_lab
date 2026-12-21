@@ -5,71 +5,103 @@ import { ViewMode } from "types.slint";
 // zoom stepping used by Ctrl+Wheel. Keeping this in one global means
 // ContentPane and the View dropdown menu never disagree about ordering.
 export global ViewModeUtils {
-    // Icon pixel size shown inside a grid/tile cell for each mode.
+    // The four modes where Ctrl+Wheel zooms the icon continuously. List /
+    // Details / Tiles / Content keep their own fixed, purpose-built layout.
+    public pure function is-icon-mode(mode: ViewMode) -> bool {
+        return mode == ViewMode.ExtraLargeIcons
+            || mode == ViewMode.LargeIcons
+            || mode == ViewMode.MediumIcons
+            || mode == ViewMode.SmallIcons;
+    }
+
+    // Windows Explorer's own defaults: 256 / 96 / 48 / 16 pixels.
+    public pure function default-icon-size(mode: ViewMode) -> length {
+        if (mode == ViewMode.ExtraLargeIcons) {
+            return 256px;
+        }
+        if (mode == ViewMode.LargeIcons) {
+            return 96px;
+        }
+        if (mode == ViewMode.SmallIcons) {
+            return 16px;
+        }
+        return 48px;
+    }
+
+    public pure function clamp-icon-size(size: length) -> length {
+        return max(16px, min(256px, size));
+    }
+
+    // One smooth wheel notch: grow/shrink by 10% (with an 8px floor) instead
+    // of jumping between four fixed sizes like the old mode ladder did.
+    public pure function zoomed-icon-size(size: length, direction: int) -> length {
+        if (direction > 0) {
+            return clamp-icon-size(size + max(8px, size * 0.1));
+        }
+        return clamp-icon-size(size - max(8px, size * 0.1));
+    }
+
+    // Which menu entry owns a continuously zoomed icon size. The menu bullet
+    // follows these buckets even while the user is in the middle of a zoom.
+    public pure function mode-for-icon-size(size: length) -> ViewMode {
+        if (size >= 160px) {
+            return ViewMode.ExtraLargeIcons;
+        }
+        if (size >= 80px) {
+            return ViewMode.LargeIcons;
+        }
+        if (size >= 32px) {
+            return ViewMode.MediumIcons;
+        }
+        return ViewMode.SmallIcons;
+    }
+
+    // Fixed icon size for the non-icon modes (Tiles/Content use a 48px icon,
+    // List/Details use the 16px inline icon).
     public pure function icon-size(mode: ViewMode) -> length {
-        if (mode == ViewMode.ExtraLargeIcons) {
-            return 96px;
-        } else if (mode == ViewMode.LargeIcons) {
-            return 64px;
-        } else if (mode == ViewMode.MediumIcons) {
+        if (mode == ViewMode.Tiles || mode == ViewMode.Content) {
             return 48px;
-        } else if (mode == ViewMode.SmallIcons) {
-            return 24px;
-        } else if (mode == ViewMode.Tiles) {
-            return 32px;
-        } else if (mode == ViewMode.Content) {
-            return 40px;
         }
-        // List / Details: small inline icon, handled by their own rows.
-        return 16px;
+        if (mode == ViewMode.List || mode == ViewMode.Details) {
+            return 16px;
+        }
+        return 48px;
     }
 
-    // Full grid-cell width (icon + padding) for each mode.
-    public pure function cell-width(mode: ViewMode) -> length {
-        if (mode == ViewMode.ExtraLargeIcons) {
-            return 128px;
-        } else if (mode == ViewMode.LargeIcons) {
-            return 96px;
-        } else if (mode == ViewMode.MediumIcons) {
-            return 84px;
-        } else if (mode == ViewMode.SmallIcons) {
-            // الاسم هنا يُعرض بجانب الأيقونة، فيحتاج عرضًا أكبر بكثير من عرض
-            // الأيقونة نفسها وإلا يُقصّ الاسم إلى حرف أو حرفين.
-            return 160px;
-        } else if (mode == ViewMode.Tiles) {
-            return 220px;
-        } else if (mode == ViewMode.Content) {
-            return 320px;
+    // Full grid-cell width. `icon` is the current continuous size, so cells
+    // follow the icon while zooming.
+    public pure function cell-width(mode: ViewMode, icon: length) -> length {
+        if (mode == ViewMode.SmallIcons) {
+            // الاسم بجانب الأيقونة، فيحتاج مساحة أفقية أكبر بكثير.
+            return max(150px, icon + 132px);
         }
-        return 96px;
+        if (mode == ViewMode.Tiles) {
+            return 236px;
+        }
+        return max(104px, icon + 24px);
     }
 
-    // Full grid-cell height (icon + label + padding) for each mode. لازم أن
-    // تكفي الأيقونة + سطر الاسم + الحشو (6px أعلى/أسفل + 6px فاصل)، وإلا
-    // يرسم Slint الاسم خارج حدود البطاقة فوق الصف التالي.
-    public pure function cell-height(mode: ViewMode) -> length {
-        if (mode == ViewMode.ExtraLargeIcons) {
-            return 132px;
-        } else if (mode == ViewMode.LargeIcons) {
-            return 100px;
-        } else if (mode == ViewMode.MediumIcons) {
-            return 88px;
-        } else if (mode == ViewMode.SmallIcons) {
-            return 36px;
-        } else if (mode == ViewMode.Tiles) {
-            return 56px;
-        } else if (mode == ViewMode.Content) {
-            return 64px;
+    // Full grid-cell height. Icon + 6px padding top/bottom + 6px gap + two
+    // wrapped label lines (≈28px) + border.
+    public pure function cell-height(mode: ViewMode, icon: length) -> length {
+        if (mode == ViewMode.SmallIcons) {
+            return max(26px, icon + 10px);
         }
-        return 100px;
+        if (mode == ViewMode.Tiles) {
+            return 68px;
+        }
+        return icon + 48px;
     }
 
     // Row height for the three list-like modes (List / Details / Content).
     public pure function row-height(mode: ViewMode) -> length {
         if (mode == ViewMode.Content) {
-            return 64px;
+            return 84px;
         }
-        return 28px;
+        if (mode == ViewMode.Details) {
+            return 28px;
+        }
+        return 26px;
     }
 
     // Does this mode lay items out as a wrapping grid (true) or as a
@@ -80,47 +112,5 @@ export global ViewModeUtils {
             || mode == ViewMode.MediumIcons
             || mode == ViewMode.SmallIcons
             || mode == ViewMode.Tiles;
-    }
-
-    // Zoom one step "bigger" (towards ExtraLargeIcons), clamped at the top.
-    // Ctrl+Wheel-up walks the whole ladder, including the list-like modes,
-    // exactly like Explorer's own slider does.
-    public pure function zoom-in(mode: ViewMode) -> ViewMode {
-        if (mode == ViewMode.Content) {
-            return ViewMode.Tiles;
-        } else if (mode == ViewMode.Tiles) {
-            return ViewMode.Details;
-        } else if (mode == ViewMode.Details) {
-            return ViewMode.List;
-        } else if (mode == ViewMode.List) {
-            return ViewMode.SmallIcons;
-        } else if (mode == ViewMode.SmallIcons) {
-            return ViewMode.MediumIcons;
-        } else if (mode == ViewMode.MediumIcons) {
-            return ViewMode.LargeIcons;
-        } else if (mode == ViewMode.LargeIcons) {
-            return ViewMode.ExtraLargeIcons;
-        }
-        return ViewMode.ExtraLargeIcons;
-    }
-
-    // Zoom one step "smaller" (towards Content), clamped at the bottom.
-    public pure function zoom-out(mode: ViewMode) -> ViewMode {
-        if (mode == ViewMode.ExtraLargeIcons) {
-            return ViewMode.LargeIcons;
-        } else if (mode == ViewMode.LargeIcons) {
-            return ViewMode.MediumIcons;
-        } else if (mode == ViewMode.MediumIcons) {
-            return ViewMode.SmallIcons;
-        } else if (mode == ViewMode.SmallIcons) {
-            return ViewMode.List;
-        } else if (mode == ViewMode.List) {
-            return ViewMode.Details;
-        } else if (mode == ViewMode.Details) {
-            return ViewMode.Tiles;
-        } else if (mode == ViewMode.Tiles) {
-            return ViewMode.Content;
-        }
-        return ViewMode.Content;
     }
 }

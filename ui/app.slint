@@ -9,6 +9,8 @@ import { DetailsPane } from "sections/details-pane.slint";
 import { StatusBar } from "sections/status-bar.slint";
 import { ThinSeparator } from "components/thin-separator.slint";
 import { SettingsPage } from "sections/settings-page.slint";
+import { ViewMenuOverlay } from "components/view-menu.slint";
+import { ViewModeUtils } from "view-mode-utils.slint";
 
 export { DiskInfo, FileDetails, FileEntry, BrowseState, ViewMode, SortField, SortOrder, Theme, ThemePreference }
 
@@ -36,6 +38,20 @@ export component AppWindow inherits Window {
 
     // View mode: Grid or Details
     in-out property <ViewMode> view-mode: ViewMode.MediumIcons;
+
+    // Continuous icon size (16..256px) for the four icon modes. Kept separate
+    // from view-mode so Ctrl+Wheel can zoom smoothly instead of jumping
+    // between four fixed sizes.
+    in-out property <length> icon-size: 48px;
+
+    // View dropdown state: owned here so the full-window overlay is drawn
+    // above the command bar, address bar and content pane.
+    in-out property <bool> view-menu-open: false;
+    property <length> view-anchor-x: 0px;
+    property <length> view-anchor-y: 0px;
+
+    // "Show → Hidden items" state, mirrored from the Rust filesystem state.
+    in-out property <bool> show-hidden: false;
 
     // Sorting
     in-out property <SortField> sort-field: SortField.Name;
@@ -77,9 +93,26 @@ export component AppWindow inherits Window {
     callback activate-selected();
     callback sort-changed(SortField, SortOrder);
     callback view-mode-changed(ViewMode);
+    callback icon-size-changed();
 
     changed selected-index => {
         root.selection-changed(root.selected-index);
+    }
+
+    // Persist both continuously zoomed sizes and every explicit mode choice.
+    changed icon-size => {
+        root.icon-size-changed();
+    }
+
+    changed view-mode => {
+        root.view-mode-changed(root.view-mode);
+    }
+
+    // An explicit choice from the menu/status bar gets the Windows default
+    // icon size for that mode; Ctrl+Wheel changes icon-size directly instead.
+    public function select-view-mode(m: ViewMode) {
+        root.view-mode = m;
+        root.icon-size = ViewModeUtils.default-icon-size(m);
     }
 
     // Actions from CommandBar / Shortcuts
@@ -108,6 +141,7 @@ export component AppWindow inherits Window {
             sort-order <=> root.sort-order;
             show-details <=> root.show-details;
             show-preview-pane <=> root.show-preview-pane;
+            view-menu-open <=> root.view-menu-open;
 
             new-folder => { root.new-folder(); }
             cut => { root.cut(); }
@@ -116,7 +150,16 @@ export component AppWindow inherits Window {
             rename => { root.rename(); }
             delete => { root.delete(); }
             sort-changed(f, o) => { root.sort-changed(f, o); }
-            view-mode-changed(m) => { root.view-mode-changed(m); }
+            view-menu-requested(x, y) => {
+                root.view-anchor-x = x;
+                root.view-anchor-y = y;
+            }
+            toggle-details => {
+                root.show-details = !root.show-details;
+                if root.show-details {
+                    root.show-preview-pane = false;
+                }
+            }
         }
 
         ThinSeparator { }
@@ -155,6 +198,7 @@ export component AppWindow inherits Window {
                 files: root.files;
                 browse-state: root.browse-state;
                 view-mode <=> root.view-mode;
+                icon-size <=> root.icon-size;
                 sort-field <=> root.sort-field;
                 sort-order <=> root.sort-order;
                 selected-index <=> root.selected-index;
@@ -172,8 +216,12 @@ export component AppWindow inherits Window {
                 copy => { root.copy(); }
                 cut => { root.cut(); }
                 paste => { root.paste(); }
-                toggle-details => { root.show-details = !root.show-details; }
-                view-mode-changed(m) => { root.view-mode-changed(m); }
+                toggle-details => {
+                    root.show-details = !root.show-details;
+                    if root.show-details {
+                        root.show-preview-pane = false;
+                    }
+                }
                 sort-requested(f) => {
                     if (root.sort-field == f) {
                         root.sort-order = (root.sort-order == SortOrder.Ascending) ? SortOrder.Descending : SortOrder.Ascending;
@@ -200,7 +248,7 @@ export component AppWindow inherits Window {
                 : (root.browse-state == BrowseState.Directory ? root.files.length : 0);
             selected-count: root.selected-index >= 0 ? 1 : 0;
             view-mode <=> root.view-mode;
-            view-mode-changed(m) => { root.view-mode-changed(m); }
+            view-mode-changed(m) => { root.select-view-mode(m); }
         }
     }
 
@@ -208,5 +256,42 @@ export component AppWindow inherits Window {
         go-back => { root.show-settings = false; }
         theme-selected(pref) => { root.theme-selected(pref); }
         custom-colors-changed => { root.custom-colors-changed(); }
+    }
+
+    // Full-window View dropdown. Drawn last so it sits above every section;
+    // its transparent layer closes the menu on any outside click.
+    if root.view-menu-open : ViewMenuOverlay {
+        anchor-x: root.view-anchor-x;
+        anchor-y: root.view-anchor-y;
+        current-mode: root.view-mode;
+        show-details-pane: root.show-details;
+        show-preview-pane: root.show-preview-pane;
+        show-hidden: root.show-hidden;
+
+        mode-selected(m) => {
+            root.select-view-mode(m);
+            root.view-menu-open = false;
+        }
+        details-pane-toggled => {
+            root.show-details = !root.show-details;
+            if root.show-details {
+                root.show-preview-pane = false;
+            }
+            root.view-menu-open = false;
+        }
+        preview-pane-toggled => {
+            root.show-preview-pane = !root.show-preview-pane;
+            if root.show-preview-pane {
+                root.show-details = false;
+            }
+            root.view-menu-open = false;
+        }
+        hidden-toggled => {
+            root.toggle-hidden();
+            root.view-menu-open = false;
+        }
+        close-requested => {
+            root.view-menu-open = false;
+        }
     }
 }

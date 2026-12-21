@@ -1,6 +1,5 @@
 import { Theme } from "../theme.slint";
 import { Glyph } from "../components/glyph.slint";
-import { ViewMenu } from "../components/view-menu.slint";
 import { ViewMode, SortField, SortOrder } from "../types.slint";
 
 component ToolbarButton inherits Rectangle {
@@ -63,6 +62,10 @@ export component CommandBar inherits Rectangle {
     in-out property <SortOrder> sort-order: SortOrder.Ascending;
     in-out property <bool> show-details: true;
     in-out property <bool> show-preview-pane: false;
+    // The dropdown itself lives in AppWindow as a full-window overlay (so it
+    // is painted above every other section); CommandBar owns the toggle state
+    // and reports the button's window position when it is clicked.
+    in-out property <bool> view-menu-open: false;
 
     callback new-folder();
     callback cut();
@@ -72,10 +75,10 @@ export component CommandBar inherits Rectangle {
     callback delete();
     callback toggle-details();
     callback sort-changed(SortField, SortOrder);
-    callback view-mode-changed(ViewMode);
+    // (anchor-x, anchor-y) of the View button, in window coordinates.
+    callback view-menu-requested(length, length);
 
     private property <bool> sort-menu-open: false;
-    private property <bool> view-menu-open: false;
 
     HorizontalLayout {
         padding-left: 10px;
@@ -157,6 +160,10 @@ export component CommandBar inherits Rectangle {
             clicked => {
                 root.view-menu-open = !root.view-menu-open;
                 root.sort-menu-open = false;
+                root.view-menu-requested(
+                    view-btn.absolute-position.x,
+                    view-btn.absolute-position.y + view-btn.height
+                );
             }
         }
 
@@ -169,7 +176,8 @@ export component CommandBar inherits Rectangle {
             label: "Details";
             active: root.show-details;
             clicked => {
-                root.show-details = !root.show-details;
+                // AppWindow flips the shared state; flipping it here as well
+                // used to cancel the toggle out.
                 root.toggle-details();
             }
         }
@@ -299,38 +307,6 @@ export component CommandBar inherits Rectangle {
                     }
                 }
             }
-        }
-    }
-
-    // View Dropdown Menu — مكوّنها الفعلي فى components/view-menu.slint
-    if root.view-menu-open : ViewMenu {
-        x: view-btn.x;
-        y: parent.height + 2px;
-        z: 100;
-        current-mode: root.view-mode;
-        show-details-pane: root.show-details;
-        show-preview-pane: root.show-preview-pane;
-
-        mode-selected(mode) => {
-            root.view-mode = mode;
-            root.view-mode-changed(mode);
-            root.view-menu-open = false;
-        }
-        details-pane-toggled => {
-            root.show-details = !root.show-details;
-            if (root.show-details) {
-                root.show-preview-pane = false;
-            }
-            root.toggle-details();
-            root.view-menu-open = false;
-        }
-        preview-pane-toggled => {
-            root.show-preview-pane = !root.show-preview-pane;
-            if (root.show-preview-pane) {
-                root.show-details = false;
-                root.toggle-details();
-            }
-            root.view-menu-open = false;
         }
     }
 }

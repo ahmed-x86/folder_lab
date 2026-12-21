@@ -2,54 +2,76 @@ import { Theme } from "../theme.slint";
 import { Glyph } from "./glyph.slint";
 import { ViewMode } from "../types.slint";
 
+// عنصر واحد داخل قائمة View. النقطة/علامة الصح على اليسار، والاسم في
+// المنتصف، وسهم صغير على اليمين لعنصر "Show".
 component ViewMenuItem inherits Rectangle {
     in property <string> label;
-    in property <image> icon;
-    in property <bool> has-icon: true;
     in property <bool> is-selected: false;
-    in property <bool> is-radio-dot: false;
+    in property <bool> radio: false;
+    in property <bool> check: false;
+    in property <bool> has-chevron: false;
+    out property <bool> is-hovered: touch.has-hover;
     callback clicked();
 
-    height: 26px;
+    height: 28px;
     border-radius: 4px;
-    background: touch.has-hover ? Theme.hover : (root.is-selected ? Theme.selected : transparent);
+    background: touch.has-hover ? Theme.hover : transparent;
 
     HorizontalLayout {
         padding-left: 8px;
         padding-right: 8px;
         spacing: 8px;
 
-        if root.is-radio-dot : Rectangle {
-            width: 12px;
-            height: 12px;
-            border-radius: 6px;
-            y: (parent.height - self.height) / 2;
-            border-width: 1px;
-            border-color: Theme.text-secondary;
+        // مساحة ثابتة للعلامة حتى تبقى كل الأسماء على نفس المحاذاة.
+        Rectangle {
+            width: 14px;
+            height: 14px;
             background: transparent;
 
-            if root.is-selected : Rectangle {
-                width: 6px;
-                height: 6px;
-                border-radius: 3px;
-                x: (parent.width - self.width) / 2;
-                y: (parent.height - self.height) / 2;
-                background: Theme.accent;
-            }
-        }
+            if root.radio : Rectangle {
+                width: 12px;
+                height: 12px;
+                x: 1px;
+                y: 1px;
+                border-radius: 6px;
+                border-width: 1px;
+                border-color: root.is-selected ? Theme.accent : Theme.text-muted;
+                background: transparent;
 
-        if root.has-icon && !root.is-radio-dot : Glyph {
-            source: root.icon;
-            icon-size: 12px;
-            tint: root.is-selected ? Theme.accent : Theme.mono-tint;
+                if root.is-selected : Rectangle {
+                    width: 6px;
+                    height: 6px;
+                    x: 3px;
+                    y: 3px;
+                    border-radius: 3px;
+                    background: Theme.accent;
+                }
+            }
+
+            if root.check && root.is-selected : Text {
+                text: "✓";
+                width: 14px;
+                height: 14px;
+                font-size: 13px;
+                color: Theme.accent;
+                horizontal-alignment: TextHorizontalAlignment.center;
+                vertical-alignment: TextVerticalAlignment.center;
+            }
         }
 
         Text {
             text: root.label;
-            font-size: 11px;
+            font-size: 12px;
             color: root.is-selected ? Theme.accent : Theme.text;
             vertical-alignment: center;
             horizontal-stretch: 1;
+            overflow: TextOverflow.elide;
+        }
+
+        if root.has-chevron : Glyph {
+            source: @image-url("../icons/chevron-right.svg");
+            icon-size: 9px;
+            tint: Theme.text-secondary;
         }
     }
 
@@ -59,20 +81,26 @@ component ViewMenuItem inherits Rectangle {
     }
 }
 
-// قائمة "View" المنسدلة الكاملة: سبعة أوضاع عرض (Extra large icons حتى
-// Content) ثم فاصل ثم Details pane / Preview pane، بنفس شكل قائمة Windows
-// Explorer. مكوّن مستقل بملفه الخاص يستقبل `current-mode` ويُصدر
-// `mode-selected` عند الاختيار، بدل كتابة كل هذا داخل CommandBar مباشرة.
+// قائمة "View" المنسدلة الكاملة: ثمانية أوضاع عرض بالترتيب نفسه الذي
+// تستخدمه Windows، ثم فاصل، ثم Details pane / Preview pane، ثم فاصل
+// وخيار "Show" مع قائمة فرعية.
 export component ViewMenu inherits Rectangle {
     in property <ViewMode> current-mode: ViewMode.MediumIcons;
     in property <bool> show-details-pane: true;
     in property <bool> show-preview-pane: false;
+    in property <bool> show-hidden: false;
 
     callback mode-selected(ViewMode);
     callback details-pane-toggled();
     callback preview-pane-toggled();
+    callback hidden-toggled();
 
-    width: 190px;
+    // The submenu opens on hover and can be pinned open by clicking "Show",
+    // so moving the pointer into it never loses it.
+    property <bool> show-submenu-pinned: false;
+
+    width: 220px;
+    height: 330px;
     border-radius: 6px;
     border-width: 1px;
     border-color: Theme.field-border;
@@ -81,55 +109,62 @@ export component ViewMenu inherits Rectangle {
     drop-shadow-color: #00000055;
     drop-shadow-offset-y: 4px;
 
+    // يستهلك النقرات على الحواف/الفراغات داخل القائمة فلا تصل إلى الطبقة
+    // الشفافة التي تغلق القائمة.
+    TouchArea {
+        width: 100%;
+        height: 100%;
+    }
+
     VerticalLayout {
         padding: 4px;
         spacing: 1px;
 
         ViewMenuItem {
             label: "Extra large icons";
-            is-radio-dot: true;
+            radio: true;
             is-selected: root.current-mode == ViewMode.ExtraLargeIcons;
             clicked => { root.mode-selected(ViewMode.ExtraLargeIcons); }
         }
         ViewMenuItem {
             label: "Large icons";
-            is-radio-dot: true;
+            radio: true;
             is-selected: root.current-mode == ViewMode.LargeIcons;
             clicked => { root.mode-selected(ViewMode.LargeIcons); }
         }
         ViewMenuItem {
             label: "Medium-sized icons";
-            is-radio-dot: true;
+            radio: true;
             is-selected: root.current-mode == ViewMode.MediumIcons;
             clicked => { root.mode-selected(ViewMode.MediumIcons); }
         }
         ViewMenuItem {
             label: "Small icons";
-            is-radio-dot: true;
+            radio: true;
             is-selected: root.current-mode == ViewMode.SmallIcons;
             clicked => { root.mode-selected(ViewMode.SmallIcons); }
         }
         ViewMenuItem {
             label: "List";
-            is-radio-dot: true;
+            radio: true;
             is-selected: root.current-mode == ViewMode.List;
             clicked => { root.mode-selected(ViewMode.List); }
         }
         ViewMenuItem {
             label: "Details";
-            is-radio-dot: true;
+            radio: true;
             is-selected: root.current-mode == ViewMode.Details;
             clicked => { root.mode-selected(ViewMode.Details); }
         }
         ViewMenuItem {
             label: "Tiles";
-            is-radio-dot: true;
+            radio: true;
             is-selected: root.current-mode == ViewMode.Tiles;
             clicked => { root.mode-selected(ViewMode.Tiles); }
         }
         ViewMenuItem {
             label: "Content";
-            is-radio-dot: true;
+            radio: true;
             is-selected: root.current-mode == ViewMode.Content;
             clicked => { root.mode-selected(ViewMode.Content); }
         }
@@ -138,16 +173,107 @@ export component ViewMenu inherits Rectangle {
 
         ViewMenuItem {
             label: "Details pane";
-            has-icon: false;
-            icon: @image-url("../icons/details.svg");
+            check: true;
             is-selected: root.show-details-pane;
             clicked => { root.details-pane-toggled(); }
         }
         ViewMenuItem {
             label: "Preview pane";
-            has-icon: false;
+            check: true;
             is-selected: root.show-preview-pane;
             clicked => { root.preview-pane-toggled(); }
         }
+
+        Rectangle { height: 1px; background: Theme.separator; }
+
+        // "Show" + submenu. The wrapper is a normal 28px layout row; the
+        // submenu is an absolutely positioned child that overflows to the
+        // right, exactly like the Windows menu.
+        show-wrap := Rectangle {
+            height: 28px;
+            clip: false;
+
+            show-item := ViewMenuItem {
+                width: 100%;
+                height: 100%;
+                label: "Show";
+                has-chevron: true;
+                clicked => { root.show-submenu-pinned = !root.show-submenu-pinned; }
+            }
+
+            submenu := Rectangle {
+                visible: root.show-submenu-pinned || show-item.is-hovered;
+                x: parent.width - 6px;
+                y: 0px;
+                width: 160px;
+                height: 36px;
+                border-radius: 6px;
+                border-width: 1px;
+                border-color: Theme.field-border;
+                background: Theme.field-bg;
+                drop-shadow-blur: 14px;
+                drop-shadow-color: #00000055;
+                drop-shadow-offset-y: 3px;
+                clip: false;
+
+                // يمنع نقرات الحافة من إغلاق القائمة الأم.
+                TouchArea {
+                    width: 100%;
+                    height: 100%;
+                }
+
+                ViewMenuItem {
+                    x: 4px;
+                    y: 4px;
+                    width: 152px;
+                    height: 28px;
+                    label: "Hidden items";
+                    check: true;
+                    is-selected: root.show-hidden;
+                    clicked => { root.hidden-toggled(); }
+                }
+            }
+        }
+    }
+}
+
+// طبقة شفافة تغطي النافذة كلها: أي نقرة خارج القائمة تغلقها، والنقرات
+// داخل القائمة تصل إلى عناصرها لأنها مرسومة فوق هذه الطبقة.
+export component ViewMenuOverlay inherits Rectangle {
+    in property <length> anchor-x: 0px;
+    in property <length> anchor-y: 0px;
+    in property <ViewMode> current-mode: ViewMode.MediumIcons;
+    in property <bool> show-details-pane: true;
+    in property <bool> show-preview-pane: false;
+    in property <bool> show-hidden: false;
+
+    callback mode-selected(ViewMode);
+    callback details-pane-toggled();
+    callback preview-pane-toggled();
+    callback hidden-toggled();
+    callback close-requested();
+
+    width: 100%;
+    height: 100%;
+    background: transparent;
+
+    TouchArea {
+        width: 100%;
+        height: 100%;
+        clicked => { root.close-requested(); }
+    }
+
+    menu := ViewMenu {
+        x: max(8px, min(root.anchor-x, root.width - self.width - 8px));
+        y: max(8px, min(root.anchor-y + 2px, root.height - self.height - 8px));
+        current-mode: root.current-mode;
+        show-details-pane: root.show-details-pane;
+        show-preview-pane: root.show-preview-pane;
+        show-hidden: root.show-hidden;
+
+        mode-selected(m) => { root.mode-selected(m); }
+        details-pane-toggled => { root.details-pane-toggled(); }
+        preview-pane-toggled => { root.preview-pane-toggled(); }
+        hidden-toggled => { root.hidden-toggled(); }
     }
 }

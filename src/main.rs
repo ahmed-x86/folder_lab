@@ -91,6 +91,66 @@ impl From<ThemePreference> for ThemeChoice {
     }
 }
 
+// ─── View mode <-> settings.conf helpers ───────────────────────────────────
+
+fn view_mode_key(mode: ViewMode) -> &'static str {
+    match mode {
+        ViewMode::ExtraLargeIcons => "extra-large-icons",
+        ViewMode::LargeIcons => "large-icons",
+        ViewMode::MediumIcons => "medium-icons",
+        ViewMode::SmallIcons => "small-icons",
+        ViewMode::List => "list",
+        ViewMode::Details => "details",
+        ViewMode::Tiles => "tiles",
+        ViewMode::Content => "content",
+    }
+}
+
+fn view_mode_from_key(key: &str) -> Option<ViewMode> {
+    match key.trim().to_ascii_lowercase().as_str() {
+        "extra-large-icons" => Some(ViewMode::ExtraLargeIcons),
+        "large-icons" => Some(ViewMode::LargeIcons),
+        "medium-icons" => Some(ViewMode::MediumIcons),
+        "small-icons" => Some(ViewMode::SmallIcons),
+        "list" => Some(ViewMode::List),
+        "details" => Some(ViewMode::Details),
+        "tiles" => Some(ViewMode::Tiles),
+        "content" => Some(ViewMode::Content),
+        _ => None,
+    }
+}
+
+fn is_icon_view_mode(mode: ViewMode) -> bool {
+    matches!(
+        mode,
+        ViewMode::ExtraLargeIcons
+            | ViewMode::LargeIcons
+            | ViewMode::MediumIcons
+            | ViewMode::SmallIcons
+    )
+}
+
+fn default_icon_size_for(mode: ViewMode) -> u16 {
+    match mode {
+        ViewMode::ExtraLargeIcons => 256,
+        ViewMode::LargeIcons => 96,
+        ViewMode::SmallIcons => 16,
+        _ => 48,
+    }
+}
+
+fn view_mode_for_icon_size(size: u16) -> ViewMode {
+    if size >= 160 {
+        ViewMode::ExtraLargeIcons
+    } else if size >= 80 {
+        ViewMode::LargeIcons
+    } else if size >= 32 {
+        ViewMode::MediumIcons
+    } else {
+        ViewMode::SmallIcons
+    }
+}
+
 /// Parse the hex colours typed on the Settings → Theme page.
 fn parse_hex(value: &str) -> Option<Color> {
     let digits = value.trim().trim_start_matches('#');
@@ -177,8 +237,11 @@ fn custom_from_ui(ui: &AppWindow) -> CustomColors {
 
 fn save_from_ui(ui: &AppWindow) {
     let preference = ui.global::<Theme>().get_preference();
+    let icon_size = ui.get_icon_size().round().clamp(16.0, 256.0) as u16;
     let config = Config {
         theme: ThemeChoice::from(preference),
+        view_mode: view_mode_key(ui.get_view_mode()).to_string(),
+        icon_size,
         custom: custom_from_ui(ui),
     };
     if let Err(err) = config.save() {
@@ -414,11 +477,13 @@ fn main() -> Result<(), slint::PlatformError> {
     ui.set_files(ModelRc::new(VecModel::from(vec![])));
     ui.set_browse_state(BrowseState::Home);
     ui.set_view_mode(ViewMode::MediumIcons);
+    ui.set_icon_size(48.0);
     ui.set_sort_field(SortField::Name);
     ui.set_sort_order(SortOrder::Ascending);
     ui.set_show_details(true);
+    ui.set_show_hidden(false);
 
-    // Restore the theme and custom colours
+    // Restore the theme, custom colours, view mode and icon size
     let saved = Config::load();
     let theme = ui.global::<Theme>();
     theme.set_preference(saved.theme.into());
@@ -432,6 +497,16 @@ fn main() -> Result<(), slint::PlatformError> {
     theme.set_custom_border_hex(saved.custom.border.as_str().into());
     theme.set_custom_icon_tint_hex(saved.custom.icon_tint.as_str().into());
     apply_custom_hexes(&ui);
+
+    // Keep the saved mode and size consistent: an icon mode must agree with
+    // its 16..256px size bucket, otherwise fall back to that mode's default.
+    let saved_mode = view_mode_from_key(&saved.view_mode).unwrap_or(ViewMode::MediumIcons);
+    let mut saved_size = saved.icon_size.clamp(16, 256);
+    if is_icon_view_mode(saved_mode) && view_mode_for_icon_size(saved_size) != saved_mode {
+        saved_size = default_icon_size_for(saved_mode);
+    }
+    ui.set_view_mode(saved_mode);
+    ui.set_icon_size(saved_size as f32);
 
     // ── CLI Argument & Initial Navigation Target ─────────────────────────────
     let cli_arg = env::args().nth(1);
@@ -802,11 +877,19 @@ fn main() -> Result<(), slint::PlatformError> {
         update_details_for_selection(&ui, &folder_calc_gen_clone, &icon_theme_clone);
     });
 
-    // ── View Mode changed ─────────────────────────────────────────────────────
+    // ── View Mode / icon size changed ─────────────────────────────────────────
     let ui_weak = ui.as_weak();
-    ui.on_view_mode_changed(move |mode| {
+    ui.on_view_mode_changed(move |_mode| {
+        // The UI property already holds the new value. Setting it again here
+        // would re-fire `changed view-mode` and spin forever.
         let Some(ui) = ui_weak.upgrade() else { return };
-        ui.set_view_mode(mode);
+        save_from_ui(&ui);
+    });
+
+    let ui_weak = ui.as_weak();
+    ui.on_icon_size_changed(move || {
+        let Some(ui) = ui_weak.upgrade() else { return };
+        save_from_ui(&ui);
     });
 
     // ── New folder action ─────────────────────────────────────────────────────
@@ -925,6 +1008,7 @@ fn main() -> Result<(), slint::PlatformError> {
         *val = !*val;
         let is_hidden = *val;
         drop(val);
+        ui.set_show_hidden(is_hidden);
 
         let current_str = ui.get_current_path().to_string();
         if !current_str.is_empty() {

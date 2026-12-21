@@ -209,10 +209,25 @@ impl CustomColors {
 }
 
 /// Everything the app remembers between runs.
-#[derive(Debug, Clone, PartialEq, Eq, Default)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Config {
     pub theme: ThemeChoice,
+    /// Explorer view mode, spelled like `medium-icons`, `details`, etc.
+    pub view_mode: String,
+    /// Last continuous icon size (16..256 px) used by the icon modes.
+    pub icon_size: u16,
     pub custom: CustomColors,
+}
+
+impl Default for Config {
+    fn default() -> Self {
+        Self {
+            theme: ThemeChoice::default(),
+            view_mode: "medium-icons".into(),
+            icon_size: 48,
+            custom: CustomColors::default(),
+        }
+    }
 }
 
 impl Config {
@@ -270,6 +285,15 @@ impl Config {
                 if let Ok(theme) = value.parse() {
                     config.theme = theme;
                 }
+            } else if key == "view-mode" {
+                let value = value.trim().to_ascii_lowercase();
+                if !value.is_empty() {
+                    config.view_mode = value;
+                }
+            } else if key == "icon-size" {
+                if let Ok(size) = value.trim().parse::<u16>() {
+                    config.icon_size = size.clamp(16, 256);
+                }
             } else {
                 config.custom.set(key, value);
             }
@@ -279,7 +303,12 @@ impl Config {
     }
 
     fn render(&self) -> String {
-        let mut text = format!("# Folder Lab settings\ntheme = {}\n", self.theme.as_str());
+        let mut text = format!(
+            "# Folder Lab settings\ntheme = {}\nview-mode = {}\nicon-size = {}\n",
+            self.theme.as_str(),
+            self.view_mode,
+            self.icon_size
+        );
         for (key, value) in self.custom.pairs() {
             text.push_str(&format!("{key} = {value}\n"));
         }
@@ -324,6 +353,36 @@ mod tests {
     #[test]
     fn parse_should_ignore_unknown_keys() {
         assert_eq!(Config::parse("font = big\n").theme, ThemeChoice::System);
+    }
+
+    #[test]
+    fn parse_should_read_view_mode_and_icon_size() {
+        let config = Config::parse("view-mode = details\nicon-size = 144\n");
+        assert_eq!(config.view_mode, "details");
+        assert_eq!(config.icon_size, 144);
+    }
+
+    #[test]
+    fn parse_should_clamp_icon_size_to_the_supported_range() {
+        assert_eq!(Config::parse("icon-size = 0\n").icon_size, 16);
+        assert_eq!(Config::parse("icon-size = 999\n").icon_size, 256);
+    }
+
+    #[test]
+    fn defaults_should_be_medium_icons_at_48px() {
+        let config = Config::default();
+        assert_eq!(config.view_mode, "medium-icons");
+        assert_eq!(config.icon_size, 48);
+    }
+
+    #[test]
+    fn render_should_round_trip_view_mode_and_icon_size() {
+        let config = Config {
+            view_mode: "extra-large-icons".into(),
+            icon_size: 212,
+            ..Default::default()
+        };
+        assert_eq!(Config::parse(&config.render()), config);
     }
 
     #[test]
@@ -374,6 +433,7 @@ mod tests {
                 accent: "#ff00aa".into(),
                 ..Default::default()
             },
+            ..Default::default()
         };
         assert_eq!(Config::parse(&config.render()), config);
     }

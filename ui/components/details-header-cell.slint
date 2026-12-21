@@ -3,13 +3,22 @@ import { Glyph } from "./glyph.slint";
 import { SortOrder } from "../types.slint";
 
 // رأس عمود واحد في عرض Details (مثل "Name" أو "Date modified")، قابل
-// للضغط لتبديل ترتيب الفرز، ويعرض سهم الاتجاه عند كونه العمود النشط.
+// للضغط لتبديل ترتيب الفرز، وقابل لتغيير العرض بسحب حافته اليمنى.
 export component DetailsHeaderCell inherits Rectangle {
     in property <string> title;
     in property <bool> active: false;
     in property <SortOrder> order: SortOrder.Ascending;
-    in property <length> col-width;
+    in property <length> min-col-width: 72px;
+    in-out property <length> col-width: 260px;
     callback clicked();
+
+    // Resize state. `press-x` is relative to this cell's stationary left
+    // edge, so growing the cell does not feed back into the drag delta.
+    property <bool> resizing: false;
+    property <bool> skip-click: false;
+    property <length> press-width: 0px;
+    property <length> press-x: 0px;
+    property <bool> on-grip: touch.has-hover && touch.mouse-x > root.width - 8px;
 
     width: root.col-width;
     height: 28px;
@@ -27,20 +36,58 @@ export component DetailsHeaderCell inherits Rectangle {
             font-weight: 600;
             color: root.active ? Theme.accent : Theme.text-secondary;
             vertical-alignment: center;
-            overflow: elide;
+            overflow: TextOverflow.elide;
+            horizontal-stretch: 1;
         }
 
         if root.active : Glyph {
+            // تصاعدي = سهم لأعلى (A→Z)، تنازلي = سهم لأسفل.
             source: root.order == SortOrder.Ascending
-                ? @image-url("../icons/chevron-down.svg")
-                : @image-url("../icons/arrow-up.svg");
+                ? @image-url("../icons/arrow-up.svg")
+                : @image-url("../icons/chevron-down.svg");
             icon-size: 10px;
             tint: Theme.accent;
         }
     }
 
+    // مرئي فقط عند hover قرب الحافة، مثل Windows.
+    if root.on-grip || root.resizing : Rectangle {
+        x: root.width - 3px;
+        y: 3px;
+        width: 1px;
+        height: parent.height - 6px;
+        background: Theme.accent.with-alpha(root.resizing ? 1.0 : 0.55);
+    }
+
     touch := TouchArea {
-        mouse-cursor: MouseCursor.pointer;
-        clicked => { root.clicked(); }
+        mouse-cursor: root.on-grip ? MouseCursor.col-resize : MouseCursor.pointer;
+
+        pointer-event(event) => {
+            if (event.kind == PointerEventKind.down) {
+                root.skip-click = false;
+                root.press-width = root.col-width;
+                root.press-x = self.mouse-x;
+                root.resizing = self.mouse-x > root.width - 8px;
+            } else if (event.kind == PointerEventKind.up) {
+                if (root.resizing) {
+                    root.skip-click = true;
+                }
+                root.resizing = false;
+            }
+        }
+
+        moved => {
+            if (self.pressed && root.resizing) {
+                root.col-width = max(root.min-col-width, root.press-width + (self.mouse-x - root.press-x));
+            }
+        }
+
+        clicked => {
+            if (root.skip-click) {
+                root.skip-click = false;
+            } else {
+                root.clicked();
+            }
+        }
     }
 }
