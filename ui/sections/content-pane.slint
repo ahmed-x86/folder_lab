@@ -15,6 +15,10 @@ export component ContentPane inherits Rectangle {
     in-out property <ViewMode> view-mode: ViewMode.MediumIcons;
     // Continuous icon size used by the four icon modes (16..256 px).
     in-out property <length> icon-size: 48px;
+    // Independent continuous size for the list-like modes (12..48 px,
+    // Content scales from it too). Kept separate so each family remembers
+    // its own zoom level.
+    in-out property <length> list-size: 16px;
     in-out property <SortField> sort-field: SortField.Name;
     in-out property <SortOrder> sort-order: SortOrder.Ascending;
     in-out property <int> selected-index: -1;
@@ -48,11 +52,16 @@ export component ContentPane inherits Rectangle {
 
     // ── حسابات الشبكة، تتغيّر حسب وضع العرض الحالي ──────────────────────
     property <bool> icon-mode: ViewModeUtils.is-icon-mode(root.view-mode);
+    property <bool> list-mode: ViewModeUtils.is-list-mode(root.view-mode);
     property <bool> is-grid: ViewModeUtils.is-grid-layout(root.view-mode);
     property <length> item-width: ViewModeUtils.cell-width(root.view-mode, root.icon-size);
     property <length> item-height: ViewModeUtils.cell-height(root.view-mode, root.icon-size);
-    property <length> icon-px: root.icon-mode ? root.icon-size : ViewModeUtils.icon-size(root.view-mode);
-    property <length> row-h: ViewModeUtils.row-height(root.view-mode);
+    property <length> icon-px: root.icon-mode
+        ? root.icon-size
+        : (root.list-mode
+            ? ViewModeUtils.list-icon-size(root.view-mode, root.list-size)
+            : ViewModeUtils.icon-size(root.view-mode));
+    property <length> row-h: ViewModeUtils.row-height(root.view-mode, root.list-size);
     property <length> item-spacing: 8px;
     property <length> scrollbar-reserve: 14px;
 
@@ -121,12 +130,14 @@ export component ContentPane inherits Rectangle {
     }
 
     // Ctrl+Wheel / Ctrl+Plus / Ctrl+Minus: continuous zoom in the four icon
-    // modes. The view-mode bucket follows the size so the menu bullet stays
-    // truthful, but List/Details/Tiles/Content are never entered this way.
+    // modes, and an independent continuous zoom in the list-like modes. The
+    // view-mode bucket follows the size so the menu bullet stays truthful.
     public function zoom-step(direction: int) {
         if (ViewModeUtils.is-icon-mode(root.view-mode)) {
             root.icon-size = ViewModeUtils.zoomed-icon-size(root.icon-size, direction);
             root.view-mode = ViewModeUtils.mode-for-icon-size(root.icon-size);
+        } else if (ViewModeUtils.is-list-mode(root.view-mode)) {
+            root.list-size = ViewModeUtils.zoomed-list-size(root.list-size, direction);
         }
     }
 
@@ -373,83 +384,105 @@ export component ContentPane inherits Rectangle {
             }
 
             // ── DIRECTORY: Details view (resizable/sortable table) ──────────
-            if root.browse-state == BrowseState.Directory && root.view-mode == ViewMode.Details : VerticalLayout {
-                width: root.scroll-content-w;
-                padding-left: 14px;
-                padding-right: 14px;
-                padding-top: 8px;
-                padding-bottom: 14px;
-                spacing: 1px;
-
-                // Header row
-                HorizontalLayout {
-                    height: 28px;
-                    padding-left: 8px;
-                    padding-right: 8px;
-                    spacing: 12px;
-                    alignment: start;
-
-                    DetailsHeaderCell {
-                        title: "Name";
-                        min-col-width: 140px;
-                        col-width <=> root.col-name-w;
-                        active: root.sort-field == SortField.Name;
-                        order: root.sort-order;
-                        clicked => { root.sort-requested(SortField.Name); }
+            // The TouchArea wrapper only catches wheel events over empty space;
+            // rows and header cells have their own TouchAreas and still win
+            // normal clicks. Ctrl+Wheel zooms the shared list size.
+            if root.browse-state == BrowseState.Directory && root.view-mode == ViewMode.Details : TouchArea {
+                clicked => {
+                    root.selected-index = -1;
+                    fs.focus();
+                }
+                scroll-event(event) => {
+                    if (event.modifiers.control) {
+                        if (event.delta-y > 0) {
+                            root.zoom-step(1);
+                        } else if (event.delta-y < 0) {
+                            root.zoom-step(-1);
+                        }
+                        return accept;
                     }
-
-                    DetailsHeaderCell {
-                        title: "Date modified";
-                        min-col-width: 100px;
-                        col-width <=> root.col-date-w;
-                        active: root.sort-field == SortField.Date;
-                        order: root.sort-order;
-                        clicked => { root.sort-requested(SortField.Date); }
-                    }
-
-                    DetailsHeaderCell {
-                        title: "Type";
-                        min-col-width: 80px;
-                        col-width <=> root.col-type-w;
-                        active: root.sort-field == SortField.Type;
-                        order: root.sort-order;
-                        clicked => { root.sort-requested(SortField.Type); }
-                    }
-
-                    DetailsHeaderCell {
-                        title: "Size";
-                        min-col-width: 70px;
-                        col-width <=> root.col-size-w;
-                        active: root.sort-field == SortField.Size;
-                        order: root.sort-order;
-                        clicked => { root.sort-requested(SortField.Size); }
-                    }
+                    reject
                 }
 
-                Rectangle {
-                    height: 1px;
-                    background: Theme.separator;
-                }
+                VerticalLayout {
+                    width: root.scroll-content-w;
+                    padding-left: 14px;
+                    padding-right: 14px;
+                    padding-top: 8px;
+                    padding-bottom: 14px;
+                    spacing: 1px;
 
-                Rectangle { height: 4px; }
+                    // Header row
+                    HorizontalLayout {
+                        height: 28px;
+                        padding-left: 8px;
+                        padding-right: 8px;
+                        spacing: 12px;
+                        alignment: start;
 
-                // Item rows
-                for entry[i] in root.files : DetailsRow {
-                    entry: entry;
-                    mode: ViewMode.Details;
-                    row-height: root.row-h;
-                    col-name-w: root.col-name-w;
-                    col-date-w: root.col-date-w;
-                    col-type-w: root.col-type-w;
-                    col-size-w: root.col-size-w;
-                    selected: root.selected-index == i;
-                    clicked => {
-                        root.selected-index = i;
-                        fs.focus();
+                        DetailsHeaderCell {
+                            title: "Name";
+                            min-col-width: 140px;
+                            col-width <=> root.col-name-w;
+                            active: root.sort-field == SortField.Name;
+                            order: root.sort-order;
+                            clicked => { root.sort-requested(SortField.Name); }
+                        }
+
+                        DetailsHeaderCell {
+                            title: "Date modified";
+                            min-col-width: 100px;
+                            col-width <=> root.col-date-w;
+                            active: root.sort-field == SortField.Date;
+                            order: root.sort-order;
+                            clicked => { root.sort-requested(SortField.Date); }
+                        }
+
+                        DetailsHeaderCell {
+                            title: "Type";
+                            min-col-width: 80px;
+                            col-width <=> root.col-type-w;
+                            active: root.sort-field == SortField.Type;
+                            order: root.sort-order;
+                            clicked => { root.sort-requested(SortField.Type); }
+                        }
+
+                        DetailsHeaderCell {
+                            title: "Size";
+                            min-col-width: 70px;
+                            col-width <=> root.col-size-w;
+                            active: root.sort-field == SortField.Size;
+                            order: root.sort-order;
+                            clicked => { root.sort-requested(SortField.Size); }
+                        }
                     }
-                    double-clicked => {
-                        if (entry.is-dir) {
-                            root.navigate-to(entry.name);
+
+                    Rectangle {
+                        height: 1px;
+                        background: Theme.separator;
+                    }
+
+                    Rectangle { height: 4px; }
+
+                    // Item rows
+                    for entry[i] in root.files : DetailsRow {
+                        entry: entry;
+                        mode: ViewMode.Details;
+                        row-height: root.row-h;
+                        icon-size: root.icon-px;
+                        col-name-w: root.col-name-w;
+                        col-date-w: root.col-date-w;
+                        col-type-w: root.col-type-w;
+                        col-size-w: root.col-size-w;
+                        selected: root.selected-index == i;
+                        clicked => {
+                            root.selected-index = i;
+                            fs.focus();
+                        }
+                        double-clicked => {
+                            if (entry.is-dir) {
+                                root.navigate-to(entry.name);
+                            }
                         }
                     }
                 }
@@ -457,26 +490,45 @@ export component ContentPane inherits Rectangle {
 
             // ── DIRECTORY: List / Content views ─────────────────────────────
             if root.browse-state == BrowseState.Directory
-                && (root.view-mode == ViewMode.List || root.view-mode == ViewMode.Content) : VerticalLayout {
-                width: root.scroll-content-w;
-                padding-left: 14px;
-                padding-right: 14px;
-                padding-top: 14px;
-                padding-bottom: 14px;
-                spacing: 1px;
-
-                for entry[i] in root.files : DetailsRow {
-                    entry: entry;
-                    mode: root.view-mode;
-                    row-height: root.row-h;
-                    selected: root.selected-index == i;
-                    clicked => {
-                        root.selected-index = i;
-                        fs.focus();
+                && (root.view-mode == ViewMode.List || root.view-mode == ViewMode.Content) : TouchArea {
+                clicked => {
+                    root.selected-index = -1;
+                    fs.focus();
+                }
+                scroll-event(event) => {
+                    if (event.modifiers.control) {
+                        if (event.delta-y > 0) {
+                            root.zoom-step(1);
+                        } else if (event.delta-y < 0) {
+                            root.zoom-step(-1);
+                        }
+                        return accept;
                     }
-                    double-clicked => {
-                        if (entry.is-dir) {
-                            root.navigate-to(entry.name);
+                    reject
+                }
+
+                VerticalLayout {
+                    width: root.scroll-content-w;
+                    padding-left: 14px;
+                    padding-right: 14px;
+                    padding-top: 14px;
+                    padding-bottom: 14px;
+                    spacing: 1px;
+
+                    for entry[i] in root.files : DetailsRow {
+                        entry: entry;
+                        mode: root.view-mode;
+                        row-height: root.row-h;
+                        icon-size: root.icon-px;
+                        selected: root.selected-index == i;
+                        clicked => {
+                            root.selected-index = i;
+                            fs.focus();
+                        }
+                        double-clicked => {
+                            if (entry.is-dir) {
+                                root.navigate-to(entry.name);
+                            }
                         }
                     }
                 }

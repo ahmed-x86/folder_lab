@@ -10,6 +10,9 @@ export component DetailsRow inherits Rectangle {
     in property <bool> selected: false;
     in property <ViewMode> mode: ViewMode.Details;
     in property <length> row-height: 28px;
+    // Shared zoom size for the list-like modes (12..48 px inline, larger for
+    // Content). The row height is computed by ContentPane from the same value.
+    in property <length> icon-size: 16px;
     // أعراض أعمدة Details، تأتي من ContentPane حتى يتشاركها الرأس والصفوف
     // وتظل الأعمدة قابلة لتغيير الحجم.
     in property <length> col-name-w: 300px;
@@ -49,8 +52,8 @@ export component DetailsRow inherits Rectangle {
 
             Image {
                 source: root.icon-source;
-                width: 16px;
-                height: 16px;
+                width: root.icon-size;
+                height: root.icon-size;
                 image-fit: ImageFit.contain;
                 vertical-alignment: center;
             }
@@ -120,8 +123,8 @@ export component DetailsRow inherits Rectangle {
 
         Image {
             source: root.icon-source;
-            width: 16px;
-            height: 16px;
+            width: root.icon-size;
+            height: root.icon-size;
             image-fit: ImageFit.contain;
             vertical-alignment: center;
         }
@@ -145,8 +148,8 @@ export component DetailsRow inherits Rectangle {
 
         Image {
             source: root.icon-source;
-            width: 48px;
-            height: 48px;
+            width: root.icon-size;
+            height: root.icon-size;
             image-fit: ImageFit.contain;
             vertical-alignment: center;
         }

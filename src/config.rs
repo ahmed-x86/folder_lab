@@ -216,6 +216,9 @@ pub struct Config {
     pub view_mode: String,
     /// Last continuous icon size (16..256 px) used by the icon modes.
     pub icon_size: u16,
+    /// Last continuous inline-icon size (12..48 px) used by the list-like
+    /// modes (List / Details / Content).
+    pub list_size: u16,
     pub custom: CustomColors,
 }
 
@@ -225,6 +228,7 @@ impl Default for Config {
             theme: ThemeChoice::default(),
             view_mode: "medium-icons".into(),
             icon_size: 48,
+            list_size: 16,
             custom: CustomColors::default(),
         }
     }
@@ -294,6 +298,10 @@ impl Config {
                 if let Ok(size) = value.trim().parse::<u16>() {
                     config.icon_size = size.clamp(16, 256);
                 }
+            } else if key == "list-size" {
+                if let Ok(size) = value.trim().parse::<u16>() {
+                    config.list_size = size.clamp(12, 48);
+                }
             } else {
                 config.custom.set(key, value);
             }
@@ -304,10 +312,11 @@ impl Config {
 
     fn render(&self) -> String {
         let mut text = format!(
-            "# Folder Lab settings\ntheme = {}\nview-mode = {}\nicon-size = {}\n",
+            "# Folder Lab settings\ntheme = {}\nview-mode = {}\nicon-size = {}\nlist-size = {}\n",
             self.theme.as_str(),
             self.view_mode,
-            self.icon_size
+            self.icon_size,
+            self.list_size
         );
         for (key, value) in self.custom.pairs() {
             text.push_str(&format!("{key} = {value}\n"));
@@ -357,9 +366,10 @@ mod tests {
 
     #[test]
     fn parse_should_read_view_mode_and_icon_size() {
-        let config = Config::parse("view-mode = details\nicon-size = 144\n");
+        let config = Config::parse("view-mode = details\nicon-size = 144\nlist-size = 24\n");
         assert_eq!(config.view_mode, "details");
         assert_eq!(config.icon_size, 144);
+        assert_eq!(config.list_size, 24);
     }
 
     #[test]
@@ -369,10 +379,17 @@ mod tests {
     }
 
     #[test]
+    fn parse_should_clamp_list_size_to_the_supported_range() {
+        assert_eq!(Config::parse("list-size = 0\n").list_size, 12);
+        assert_eq!(Config::parse("list-size = 999\n").list_size, 48);
+    }
+
+    #[test]
     fn defaults_should_be_medium_icons_at_48px() {
         let config = Config::default();
         assert_eq!(config.view_mode, "medium-icons");
         assert_eq!(config.icon_size, 48);
+        assert_eq!(config.list_size, 16);
     }
 
     #[test]

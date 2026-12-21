@@ -5,13 +5,44 @@ import { ViewMode } from "types.slint";
 // zoom stepping used by Ctrl+Wheel. Keeping this in one global means
 // ContentPane and the View dropdown menu never disagree about ordering.
 export global ViewModeUtils {
-    // The four modes where Ctrl+Wheel zooms the icon continuously. List /
-    // Details / Tiles / Content keep their own fixed, purpose-built layout.
+    // The four modes where Ctrl+Wheel zooms the icon continuously.
     public pure function is-icon-mode(mode: ViewMode) -> bool {
         return mode == ViewMode.ExtraLargeIcons
             || mode == ViewMode.LargeIcons
             || mode == ViewMode.MediumIcons
             || mode == ViewMode.SmallIcons;
+    }
+
+    // The list-like modes share a second, independent zoom value: List,
+    // Details and Content. Tiles keeps its fixed purpose-built layout.
+    public pure function is-list-mode(mode: ViewMode) -> bool {
+        return mode == ViewMode.List
+            || mode == ViewMode.Details
+            || mode == ViewMode.Content;
+    }
+
+    // Inline icon size for the list-like modes, kept in 12..48 px.
+    public pure function clamp-list-size(size: length) -> length {
+        return max(12px, min(48px, size));
+    }
+
+    // One wheel notch in list mode: 10% with a 2px floor, so small sizes
+    // still move visibly.
+    public pure function zoomed-list-size(size: length, direction: int) -> length {
+        if (direction > 0) {
+            return clamp-list-size(size + max(2px, size * 0.1));
+        }
+        return clamp-list-size(size - max(2px, size * 0.1));
+    }
+
+    // Icon actually drawn inside a list-like row. Content is a large-preview
+    // row, so it grows three times as fast but never drops below its original
+    // 48px look.
+    public pure function list-icon-size(mode: ViewMode, size: length) -> length {
+        if (mode == ViewMode.Content) {
+            return max(48px, size * 3);
+        }
+        return size;
     }
 
     // Windows Explorer's own defaults: 256 / 96 / 48 / 16 pixels.
@@ -93,15 +124,16 @@ export global ViewModeUtils {
         return icon + 48px;
     }
 
-    // Row height for the three list-like modes (List / Details / Content).
-    public pure function row-height(mode: ViewMode) -> length {
+    // Row height for the three list-like modes. The icon comes from the shared
+    // list size, so rows grow and shrink with it while keeping their padding.
+    public pure function row-height(mode: ViewMode, list_size: length) -> length {
         if (mode == ViewMode.Content) {
-            return 84px;
+            return max(84px, list-icon-size(mode, list_size) + 36px);
         }
         if (mode == ViewMode.Details) {
-            return 28px;
+            return max(28px, list_size + 12px);
         }
-        return 26px;
+        return max(26px, list_size + 10px);
     }
 
     // Does this mode lay items out as a wrapping grid (true) or as a

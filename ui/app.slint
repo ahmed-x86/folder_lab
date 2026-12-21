@@ -44,6 +44,10 @@ export component AppWindow inherits Window {
     // between four fixed sizes.
     in-out property <length> icon-size: 48px;
 
+    // Independent continuous size (12..48px) for the list-like modes
+    // (List / Details / Content). Each family remembers its own zoom.
+    in-out property <length> list-size: 16px;
+
     // View dropdown state: owned here so the full-window overlay is drawn
     // above the command bar, address bar and content pane.
     in-out property <bool> view-menu-open: false;
@@ -94,6 +98,7 @@ export component AppWindow inherits Window {
     callback sort-changed(SortField, SortOrder);
     callback view-mode-changed(ViewMode);
     callback icon-size-changed();
+    callback list-size-changed();
 
     changed selected-index => {
         root.selection-changed(root.selected-index);
@@ -104,15 +109,23 @@ export component AppWindow inherits Window {
         root.icon-size-changed();
     }
 
+    changed list-size => {
+        root.list-size-changed();
+    }
+
     changed view-mode => {
         root.view-mode-changed(root.view-mode);
     }
 
     // An explicit choice from the menu/status bar gets the Windows default
     // icon size for that mode; Ctrl+Wheel changes icon-size directly instead.
+    // List-like modes never touch the icon-mode size: the two families keep
+    // independent zoom levels.
     public function select-view-mode(m: ViewMode) {
         root.view-mode = m;
-        root.icon-size = ViewModeUtils.default-icon-size(m);
+        if (ViewModeUtils.is-icon-mode(m)) {
+            root.icon-size = ViewModeUtils.default-icon-size(m);
+        }
     }
 
     // Actions from CommandBar / Shortcuts
@@ -199,6 +212,7 @@ export component AppWindow inherits Window {
                 browse-state: root.browse-state;
                 view-mode <=> root.view-mode;
                 icon-size <=> root.icon-size;
+                list-size <=> root.list-size;
                 sort-field <=> root.sort-field;
                 sort-order <=> root.sort-order;
                 selected-index <=> root.selected-index;

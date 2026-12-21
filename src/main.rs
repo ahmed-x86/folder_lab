@@ -238,10 +238,12 @@ fn custom_from_ui(ui: &AppWindow) -> CustomColors {
 fn save_from_ui(ui: &AppWindow) {
     let preference = ui.global::<Theme>().get_preference();
     let icon_size = ui.get_icon_size().round().clamp(16.0, 256.0) as u16;
+    let list_size = ui.get_list_size().round().clamp(12.0, 48.0) as u16;
     let config = Config {
         theme: ThemeChoice::from(preference),
         view_mode: view_mode_key(ui.get_view_mode()).to_string(),
         icon_size,
+        list_size,
         custom: custom_from_ui(ui),
     };
     if let Err(err) = config.save() {
@@ -478,6 +480,7 @@ fn main() -> Result<(), slint::PlatformError> {
     ui.set_browse_state(BrowseState::Home);
     ui.set_view_mode(ViewMode::MediumIcons);
     ui.set_icon_size(48.0);
+    ui.set_list_size(16.0);
     ui.set_sort_field(SortField::Name);
     ui.set_sort_order(SortOrder::Ascending);
     ui.set_show_details(true);
@@ -507,6 +510,7 @@ fn main() -> Result<(), slint::PlatformError> {
     }
     ui.set_view_mode(saved_mode);
     ui.set_icon_size(saved_size as f32);
+    ui.set_list_size(saved.list_size.clamp(12, 48) as f32);
 
     // ── CLI Argument & Initial Navigation Target ─────────────────────────────
     let cli_arg = env::args().nth(1);
@@ -888,6 +892,12 @@ fn main() -> Result<(), slint::PlatformError> {
 
     let ui_weak = ui.as_weak();
     ui.on_icon_size_changed(move || {
+        let Some(ui) = ui_weak.upgrade() else { return };
+        save_from_ui(&ui);
+    });
+
+    let ui_weak = ui.as_weak();
+    ui.on_list_size_changed(move || {
         let Some(ui) = ui_weak.upgrade() else { return };
         save_from_ui(&ui);
     });
