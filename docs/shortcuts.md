@@ -1,19 +1,23 @@
-# اختصارات لوحة المفاتيح (Keyboard Shortcuts)
+# Keyboard Shortcuts
 
-| الاختصار | الوظيفة |
+| Shortcut | Action |
 |---|---|
-| `Alt + Left` أو `Backspace` | الرجوع للخلف (Back) |
-| `Alt + Right` | التقدم للأمام (Forward) |
-| `Alt + Up` | الصعود للمجلد الأب (Up) |
-| `F5` أو `Ctrl + R` | تحديث المجلد الحالي (Refresh) |
-| `Ctrl + H` | إظهار / إخفاء الملفات المخفية |
-| `Ctrl + Shift + N` | إنشاء مجلد جديد (New folder) |
-| `Delete` | حذف الملف / المجلد المحدد |
-| `Ctrl + C` / `Ctrl + X` / `Ctrl + V` | نسخ، قص، ولصق |
-| `Ctrl + 1` | التبديل إلى العرض الشبكي (Grid View) |
-| `Ctrl + 2` | التبديل إلى عرض القائمة التفصيلية (Details View) |
-| `Ctrl + D` أو `Alt + P` | إظهار / إخفاء لوحة التفاصيل الجانبية (Details Pane) |
-| `Esc` | إلغاء التحديد |
-| `Enter` | الدخول إلى المجلد أو البارتشن المحدد |
-| `الأسهم` | التنقل السلس بين الملفات |
-| `الأحرف` | الانتقال السريع والدائري لأول ملف/مجلد يبدأ بالحرف (عربي وإنجليزي) مع دعم استمرار الضغط. |
+| `Alt + Left` or `Backspace` | Go back |
+| `Alt + Right` | Go forward |
+| `Alt + Up` | Go to parent folder |
+| `F5` or `Ctrl + R` | Refresh the current view |
+| `Enter` | Open the selected folder, drive, or file |
+| `Arrow keys` | Navigate smoothly between items |
+| `Home` / `End` | Jump to the first or last item |
+| `Letter keys` | Type-ahead jump to matching items (cycles through matches) |
+| `Esc` | Clear selection (or close active input/dialog) |
+| `F2` | Rename the selected item |
+| `Ctrl + Shift + N` | Create a new folder |
+| `Ctrl + C` / `Ctrl + X` / `Ctrl + V` | Copy, cut, and paste |
+| `Delete` | Move selected item to Trash (or remove from Recent / delete from Trash) |
+| `Shift + Delete` | Permanently delete the selected item (with confirmation) |
+| `Ctrl + H` | Show or hide hidden files |
+| `Ctrl + 1` | Switch to Large Icons view |
+| `Ctrl + 2` | Switch to Details view |
+| `Ctrl + +` / `Ctrl + -` / `Ctrl + Scroll` | Zoom icons or list size |
+| `Ctrl + D` or `Alt + P` | Show or hide the Details pane |
