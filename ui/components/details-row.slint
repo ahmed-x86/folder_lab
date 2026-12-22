@@ -1,5 +1,6 @@
 import { Theme } from "../theme.slint";
 import { FileEntry, ViewMode } from "../types.slint";
+import { Glyph } from "./glyph.slint";
 
 // صف واحد في أوضاع العرض الشبيهة بالقوائم: List (اسم فقط)، Details (كل
 // الأعمدة)، وContent (أيقونة كبيرة مع ثلاثة أسطر من المعلومات). الشكل
@@ -26,11 +27,16 @@ export component DetailsRow inherits Rectangle {
 
     height: root.row-height;
     border-radius: 3px;
+    opacity: root.entry.is-cut ? 0.5 : 1.0;
     background: root.selected
         ? Theme.selected
-        : (touch.has-hover ? Theme.card-hover : transparent);
+        : (root.entry.is-copied
+            ? Theme.accent.with-alpha(0.08)
+            : (touch.has-hover ? Theme.card-hover : transparent));
     border-width: 1px;
-    border-color: root.selected ? Theme.accent.with-alpha(0.5) : transparent;
+    border-color: root.selected
+        ? Theme.accent.with-alpha(0.5)
+        : (root.entry.is-copied ? Theme.accent.with-alpha(0.45) : transparent);
 
     property <image> icon-source: root.entry.icon.width > 0
         ? root.entry.icon
@@ -67,6 +73,22 @@ export component DetailsRow inherits Rectangle {
                 vertical-alignment: center;
                 overflow: TextOverflow.elide;
                 horizontal-stretch: 1;
+            }
+
+            if root.entry.is-copied : Rectangle {
+                width: 14px;
+                height: 14px;
+                y: (parent.height - self.height) / 2;
+                border-radius: 3px;
+                background: Theme.accent;
+
+                Glyph {
+                    x: 2px;
+                    y: 2px;
+                    source: @image-url("../icons/copy.svg");
+                    icon-size: 10px;
+                    tint: Theme.bg;
+                }
             }
         }
 
@@ -139,6 +161,22 @@ export component DetailsRow inherits Rectangle {
             overflow: TextOverflow.elide;
             horizontal-stretch: 1;
         }
+
+        if root.entry.is-copied : Rectangle {
+            width: 14px;
+            height: 14px;
+            y: (parent.height - self.height) / 2;
+            border-radius: 3px;
+            background: Theme.accent;
+
+            Glyph {
+                x: 2px;
+                y: 2px;
+                source: @image-url("../icons/copy.svg");
+                icon-size: 10px;
+                tint: Theme.bg;
+            }
+        }
     }
 
     // ── Content: wide/tall row with icon and three stacked text lines ────
@@ -182,6 +220,21 @@ export component DetailsRow inherits Rectangle {
                 font-size: 10px;
                 color: Theme.text-muted;
                 overflow: TextOverflow.elide;
+            }
+        }
+        if root.entry.is-copied : Rectangle {
+            width: 16px;
+            height: 16px;
+            y: (parent.height - self.height) / 2;
+            border-radius: 4px;
+            background: Theme.accent;
+
+            Glyph {
+                x: 3px;
+                y: 3px;
+                source: @image-url("../icons/copy.svg");
+                icon-size: 10px;
+                tint: Theme.bg;
             }
         }
     }
