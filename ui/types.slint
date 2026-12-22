@@ -19,7 +19,14 @@ export struct FileEntry {
     date-timestamp: int,
     file-type: string,
     is-hidden: bool,
+    is-cut: bool,
+    is-copied: bool,
     icon: image,
+}
+
+export struct TabItem {
+    title: string,
+    is-active: bool,
 }
 
 // One application in the "Open with" chooser.
