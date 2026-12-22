@@ -61,9 +61,11 @@ export component ContextMenuOverlay inherits Rectangle {
     in property <bool> can-paste: false;
     in property <bool> in-trash: false;
     in property <bool> in-recent: false;
+    in property <bool> tabs-enabled: true;
 
     callback open-requested();
     callback open-with-requested();
+    callback open-new-tab-requested();
     callback open-new-window-requested();
     callback pin-to-quick-access-requested();
     callback open-in-terminal-requested();
@@ -188,6 +190,11 @@ export component ContextMenuOverlay inherits Rectangle {
 
                 Rectangle { height: 1px; background: Theme.separator; }
 
+                if root.tabs-enabled : MenuRow {
+                    label: "Open in new tab";
+                    enabled: !root.has-item || root.is-dir;
+                    clicked => { root.open-new-tab-requested(); }
+                }
                 MenuRow {
                     label: "Open in new window";
                     enabled: !root.has-item || root.is-dir;
