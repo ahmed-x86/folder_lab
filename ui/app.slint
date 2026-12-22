@@ -1,5 +1,5 @@
 import { Theme, ThemePreference } from "theme.slint";
-import { DiskInfo, FileDetails, FileEntry, BrowseState, ViewMode, SortField, SortOrder, AppChoice } from "types.slint";
+import { DiskInfo, FileDetails, FileEntry, BrowseState, ViewMode, SortField, SortOrder, AppChoice, PinnedFolder, ItemProperties } from "types.slint";
 import { TabsBar } from "sections/tabs-bar.slint";
 import { CommandBar } from "sections/command-bar.slint";
 import { AddressBar } from "sections/address-bar.slint";
@@ -12,12 +12,17 @@ import { SettingsPage } from "sections/settings-page.slint";
 import { ViewMenuOverlay } from "components/view-menu.slint";
 import { ContextMenuOverlay } from "components/context-menu.slint";
 import { OpenWithDialog } from "components/open-with-dialog.slint";
+import { RenameDialog, ConfirmDialog, PropertiesDialog } from "components/dialogs.slint";
 import { ViewModeUtils } from "view-mode-utils.slint";
 
-export { DiskInfo, FileDetails, FileEntry, BrowseState, ViewMode, SortField, SortOrder, AppChoice, Theme, ThemePreference }
+export { DiskInfo, FileDetails, FileEntry, BrowseState, ViewMode, SortField, SortOrder, AppChoice, PinnedFolder, ItemProperties, Theme, ThemePreference }
 
 export component AppWindow inherits Window {
-    title: root.current-path == "" ? "This PC - Folder Lab" : "\{root.current-path} - Folder Lab";
+    title: root.browse-state == BrowseState.Trash
+        ? "Trash - Folder Lab"
+        : (root.browse-state == BrowseState.Recent
+            ? "Recent - Folder Lab"
+            : (root.current-path == "" ? "This PC - Folder Lab" : "\{root.current-path} - Folder Lab"));
     icon: @image-url("icons/explorer.svg");
     preferred-width: 1040px;
     preferred-height: 660px;
@@ -60,8 +65,21 @@ export component AppWindow inherits Window {
     in-out property <bool> context-menu-visible: false;
     property <string> context-menu-file: "";
     property <bool> context-menu-is-dir: false;
+    in-out property <bool> context-menu-is-archive: false;
     property <length> context-menu-x: 0px;
     property <length> context-menu-y: 0px;
+
+    // Rename / Confirm / Properties dialogs.
+    in-out property <bool> rename-visible: false;
+    in-out property <string> rename-value: "";
+
+    in-out property <bool> confirm-visible: false;
+    in-out property <string> confirm-title: "Confirm";
+    in-out property <string> confirm-message: "";
+    in-out property <string> confirm-button-label: "Delete";
+
+    in-out property <bool> properties-visible: false;
+    in-out property <ItemProperties> properties-data;
 
     // "Open with" chooser. Rust fills the app list and MIME label.
     in-out property <bool> open-with-visible: false;
@@ -84,6 +102,12 @@ export component AppWindow inherits Window {
 
     // Selected file details for the right Details pane
     in property <FileDetails> selected-details;
+
+    // Clipboard state & special views (Trash / Recent / Pinned)
+    in-out property <bool> can-paste: false;
+    in property <[string]> recent-groups: [];
+    in-out property <string> selected-recent-group: "";
+    in property <[PinnedFolder]> pinned-folders: [];
 
     // Toggle for right Details pane
     in-out property <bool> show-details: true;
@@ -111,6 +135,8 @@ export component AppWindow inherits Window {
     callback navigate-back();
     callback navigate-forward();
     callback navigate-home();
+    callback navigate-recent();
+    callback navigate-trash();
     callback refresh();
 
     // Selection & keyboard navigation
@@ -151,14 +177,33 @@ export component AppWindow inherits Window {
         }
     }
 
-    // Actions from CommandBar / Shortcuts
+    // Actions from CommandBar / Shortcuts / ContextMenu
     callback new-folder();
     callback cut();
     callback copy();
     callback paste();
     callback rename();
+    callback commit-rename(string);
     callback delete();
+    callback permanent-delete();
+    callback confirm-accepted();
+    callback restore-selected();
+    callback empty-trash();
+    callback recent-group-selected(string);
+    callback clear-recent();
     callback toggle-hidden();
+    callback open-new-window();
+    callback pin-to-quick-access();
+    callback unpin-folder(string);
+    callback open-in-terminal();
+    callback compress-selected();
+    callback extract-here();
+    callback copy-path();
+    callback create-shortcut();
+    callback open-properties();
+    callback apply-properties-permissions(bool, bool, bool, bool, bool, bool, bool, bool, bool);
+    callback open-item-location();
+    callback prepare-context-menu(string);
 
     // Can we go back/forward?
     in property <bool> can-go-back: false;
@@ -171,7 +216,9 @@ export component AppWindow inherits Window {
         }
 
         CommandBar {
-            has-selection: root.browse-state == BrowseState.Directory && root.selected-index >= 0;
+            has-selection: (root.browse-state == BrowseState.Directory || root.browse-state == BrowseState.Recent) && root.selected-index >= 0;
+            can-paste: root.can-paste;
+            in-directory: root.browse-state == BrowseState.Directory || root.browse-state == BrowseState.Empty;
             view-mode <=> root.view-mode;
             sort-field <=> root.sort-field;
             sort-order <=> root.sort-order;
@@ -202,6 +249,7 @@ export component AppWindow inherits Window {
 
         AddressBar {
             current-path: root.current-path;
+            browse-state: root.browse-state;
             can-go-back: root.can-go-back;
             can-go-forward: root.can-go-forward;
             can-go-up: root.can-go-up;
@@ -210,6 +258,7 @@ export component AppWindow inherits Window {
             navigate-back => { root.navigate-back(); }
             navigate-forward => { root.navigate-forward(); }
             navigate-home => { root.navigate-home(); }
+            refresh => { root.refresh(); }
         }
 
         ThinSeparator { }
@@ -219,9 +268,14 @@ export component AppWindow inherits Window {
 
             NavPane {
                 current-path: root.current-path;
+                browse-state: root.browse-state;
+                pinned-folders: root.pinned-folders;
                 navigate-to(path) => { root.navigate-to(path); }
                 navigate-special(kind) => { root.navigate-special(kind); }
                 navigate-home => { root.navigate-home(); }
+                navigate-recent => { root.navigate-recent(); }
+                navigate-trash => { root.navigate-trash(); }
+                unpin-folder(path) => { root.unpin-folder(path); }
             }
 
             Rectangle {
@@ -233,6 +287,8 @@ export component AppWindow inherits Window {
                 disks: root.disks;
                 files: root.files;
                 browse-state: root.browse-state;
+                recent-groups: root.recent-groups;
+                selected-recent-group: root.selected-recent-group;
                 view-mode <=> root.view-mode;
                 icon-size <=> root.icon-size;
                 list-size <=> root.list-size;
@@ -249,7 +305,13 @@ export component AppWindow inherits Window {
                 refresh => { root.refresh(); }
                 toggle-hidden => { root.toggle-hidden(); }
                 new-folder => { root.new-folder(); }
+                rename => { root.rename(); }
                 delete => { root.delete(); }
+                permanent-delete => { root.permanent-delete(); }
+                restore-selected => { root.restore-selected(); }
+                empty-trash => { root.empty-trash(); }
+                recent-group-selected(grp) => { root.recent-group-selected(grp); }
+                clear-recent => { root.clear-recent(); }
                 copy => { root.copy(); }
                 cut => { root.cut(); }
                 paste => { root.paste(); }
@@ -271,6 +333,7 @@ export component AppWindow inherits Window {
                 context-menu-requested(name, is-dir, x, y) => {
                     root.context-menu-file = name;
                     root.context-menu-is-dir = is-dir;
+                    root.prepare-context-menu(name);
                     root.context-menu-x = x;
                     root.context-menu-y = y;
                     root.context-menu-visible = true;
@@ -281,6 +344,7 @@ export component AppWindow inherits Window {
                 details: root.selected-details;
                 current-path: root.current-path;
                 item-count: root.browse-state == BrowseState.Home ? root.disks.length : root.files.length;
+                properties-clicked => { root.open-properties(); }
             }
         }
 
@@ -289,7 +353,9 @@ export component AppWindow inherits Window {
         StatusBar {
             item-count: root.browse-state == BrowseState.Home
                 ? root.disks.length
-                : (root.browse-state == BrowseState.Directory ? root.files.length : 0);
+                : ((root.browse-state == BrowseState.Directory
+                    || root.browse-state == BrowseState.Trash
+                    || root.browse-state == BrowseState.Recent) ? root.files.length : 0);
             selected-count: root.selected-index >= 0 ? 1 : 0;
             view-mode <=> root.view-mode;
             view-mode-changed(m) => { root.select-view-mode(m); }
@@ -339,17 +405,22 @@ export component AppWindow inherits Window {
         }
     }
 
-    // Right-click menu. It is closed before Open / Open With run, so the
-    // chooser is never stacked on top of it.
+    // Right-click menu. It is closed before any action runs, so dialogs
+    // are never stacked on top of it.
     if root.context-menu-visible : ContextMenuOverlay {
         anchor-x: root.context-menu-x;
         anchor-y: root.context-menu-y;
         file-name: root.context-menu-file;
         is-dir: root.context-menu-is-dir;
+        is-archive: root.context-menu-is-archive;
+        has-item: root.context-menu-file != "";
+        can-paste: root.can-paste && (root.browse-state == BrowseState.Directory || root.browse-state == BrowseState.Empty);
+        in-trash: root.browse-state == BrowseState.Trash;
+        in-recent: root.browse-state == BrowseState.Recent;
 
         open-requested => {
             root.context-menu-visible = false;
-            if (root.context-menu-is-dir) {
+            if (root.browse-state == BrowseState.Directory && root.context-menu-is-dir) {
                 root.navigate-to(root.context-menu-file);
             } else {
                 root.open-path(root.context-menu-file);
@@ -359,9 +430,105 @@ export component AppWindow inherits Window {
             root.context-menu-visible = false;
             root.open-with(root.context-menu-file);
         }
+        open-new-window-requested => {
+            root.context-menu-visible = false;
+            root.open-new-window();
+        }
+        pin-to-quick-access-requested => {
+            root.context-menu-visible = false;
+            root.pin-to-quick-access();
+        }
+        open-in-terminal-requested => {
+            root.context-menu-visible = false;
+            root.open-in-terminal();
+        }
+        compress-requested => {
+            root.context-menu-visible = false;
+            root.compress-selected();
+        }
+        extract-here-requested => {
+            root.context-menu-visible = false;
+            root.extract-here();
+        }
+        copy-path-requested => {
+            root.context-menu-visible = false;
+            root.copy-path();
+        }
+        cut-requested => {
+            root.context-menu-visible = false;
+            root.cut();
+        }
+        copy-requested => {
+            root.context-menu-visible = false;
+            root.copy();
+        }
+        paste-requested => {
+            root.context-menu-visible = false;
+            root.paste();
+        }
+        create-shortcut-requested => {
+            root.context-menu-visible = false;
+            root.create-shortcut();
+        }
+        delete-requested => {
+            root.context-menu-visible = false;
+            root.delete();
+        }
+        rename-requested => {
+            root.context-menu-visible = false;
+            root.rename();
+        }
+        properties-requested => {
+            root.context-menu-visible = false;
+            root.open-properties();
+        }
+        restore-requested => {
+            root.context-menu-visible = false;
+            root.restore-selected();
+        }
+        delete-permanently-requested => {
+            root.context-menu-visible = false;
+            root.permanent-delete();
+        }
+        open-location-requested => {
+            root.context-menu-visible = false;
+            root.open-item-location();
+        }
+        remove-recent-requested => {
+            root.context-menu-visible = false;
+            root.delete();
+        }
         close-requested => {
             root.context-menu-visible = false;
         }
+    }
+
+    if root.rename-visible : RenameDialog {
+        new-name <=> root.rename-value;
+        accepted(name) => {
+            root.rename-visible = false;
+            root.commit-rename(name);
+        }
+        cancelled => { root.rename-visible = false; }
+    }
+
+    if root.confirm-visible : ConfirmDialog {
+        title: root.confirm-title;
+        message: root.confirm-message;
+        confirm-label: root.confirm-button-label;
+        confirmed => {
+            root.confirm-visible = false;
+            root.confirm-accepted();
+        }
+        cancelled => { root.confirm-visible = false; }
+    }
+
+    if root.properties-visible : PropertiesDialog {
+        props <=> root.properties-data;
+        apply-permissions(or, ow, ox, gr, gw, gx, tr, tw, tx) => {
+            root.apply-properties-permissions(or, ow, ox, gr, gw, gx, tr, tw, tx);
+        }
+        closed => { root.properties-visible = false; }
     }
 
     // Application chooser, drawn above everything else.
