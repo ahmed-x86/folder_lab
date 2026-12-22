@@ -21,6 +21,7 @@ export struct FileEntry {
     is-hidden: bool,
     is-cut: bool,
     is-copied: bool,
+    selected: bool,
     icon: image,
 }
 
@@ -60,6 +61,7 @@ export struct FileDetails {
 export struct PinnedFolder {
     name: string,
     path: string,
+    source: string,
 }
 
 export struct ItemProperties {
