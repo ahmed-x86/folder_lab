@@ -12,6 +12,8 @@ export component ContentPane inherits Rectangle {
     in property <[DiskInfo]> disks;
     in property <[FileEntry]> files;
     in property <BrowseState> browse-state: BrowseState.Home;
+    in property <[string]> recent-groups: [];
+    in property <string> selected-recent-group: "";
     in-out property <ViewMode> view-mode: ViewMode.MediumIcons;
     // Continuous icon size used by the four icon modes (16..256 px).
     in-out property <length> icon-size: 48px;
@@ -41,18 +43,27 @@ export component ContentPane inherits Rectangle {
     callback refresh();
     callback toggle-hidden();
     callback new-folder();
+    callback rename();
     callback delete();
+    callback permanent-delete();
+    callback restore-selected();
+    callback empty-trash();
+    callback recent-group-selected(string);
+    callback clear-recent();
     callback copy();
     callback cut();
     callback paste();
     callback toggle-details();
-    // Right click on an item, with window coordinates for the menu anchor.
+    // Right click on an item (or empty area when name == ""), with window coordinates.
     callback context-menu-requested(string, bool, length, length);
 
     horizontal-stretch: 1;
     background: Theme.bg;
 
     // ── حسابات الشبكة، تتغيّر حسب وضع العرض الحالي ──────────────────────
+    property <bool> show-file-views: root.browse-state == BrowseState.Directory
+        || root.browse-state == BrowseState.Trash
+        || root.browse-state == BrowseState.Recent;
     property <bool> icon-mode: ViewModeUtils.is-icon-mode(root.view-mode);
     property <bool> list-mode: ViewModeUtils.is-list-mode(root.view-mode);
     property <bool> is-grid: ViewModeUtils.is-grid-layout(root.view-mode);
@@ -226,12 +237,32 @@ export component ContentPane inherits Rectangle {
             }
 
             // Function & Navigation keys
+            if (ev.text == Key.F2) {
+                root.rename();
+                return accept;
+            }
             if (ev.text == Key.F5) {
                 root.refresh();
                 return accept;
             }
+            if (ev.text == Key.Home) {
+                if (root.item-count > 0) {
+                    root.selected-index = 0;
+                }
+                return accept;
+            }
+            if (ev.text == Key.End) {
+                if (root.item-count > 0) {
+                    root.selected-index = root.item-count - 1;
+                }
+                return accept;
+            }
             if (ev.text == Key.Delete) {
-                root.delete();
+                if (ev.modifiers.shift) {
+                    root.permanent-delete();
+                } else {
+                    root.delete();
+                }
                 return accept;
             }
             if (ev.text == Key.Backspace) {
@@ -271,11 +302,238 @@ export component ContentPane inherits Rectangle {
             reject
         }
 
-        scroll := ScrollArea {
-            horizontal-stretch: 1;
-            vertical-stretch: 1;
-            content-width: root.scroll-content-w;
-            content-height: root.content-h;
+        VerticalLayout {
+            width: 100%;
+            height: 100%;
+            spacing: 0;
+
+            // ── TRASH ACTION BAR ─────────────────────────────────────────
+            if root.browse-state == BrowseState.Trash : Rectangle {
+                height: 38px;
+                background: Theme.sidebar-bg;
+
+                HorizontalLayout {
+                    padding-left: 14px;
+                    padding-right: 14px;
+                    spacing: 8px;
+
+                    Text {
+                        text: "Trash (\{root.files.length} items)";
+                        font-size: 12px;
+                        font-weight: 600;
+                        color: Theme.text;
+                        vertical-alignment: center;
+                    }
+
+                    Rectangle { horizontal-stretch: 1; }
+
+                    Rectangle {
+                        height: 26px;
+                        border-radius: 4px;
+                        border-width: 1px;
+                        border-color: Theme.field-border;
+                        background: root.selected-index >= 0 && restore-touch.has-hover ? Theme.hover : Theme.field-bg;
+                        opacity: root.selected-index >= 0 ? 1.0 : 0.45;
+                        HorizontalLayout {
+                            padding-left: 10px;
+                            padding-right: 10px;
+                            Text {
+                                text: "Restore";
+                                font-size: 11px;
+                                color: Theme.text;
+                                vertical-alignment: center;
+                            }
+                        }
+                        restore-touch := TouchArea {
+                            enabled: root.selected-index >= 0;
+                            mouse-cursor: MouseCursor.pointer;
+                            clicked => { root.restore-selected(); }
+                        }
+                    }
+
+                    Rectangle {
+                        height: 26px;
+                        border-radius: 4px;
+                        border-width: 1px;
+                        border-color: Theme.field-border;
+                        background: root.selected-index >= 0 && del-perm-touch.has-hover ? Theme.hover : Theme.field-bg;
+                        opacity: root.selected-index >= 0 ? 1.0 : 0.45;
+                        HorizontalLayout {
+                            padding-left: 10px;
+                            padding-right: 10px;
+                            Text {
+                                text: "Delete permanently";
+                                font-size: 11px;
+                                color: Theme.text;
+                                vertical-alignment: center;
+                            }
+                        }
+                        del-perm-touch := TouchArea {
+                            enabled: root.selected-index >= 0;
+                            mouse-cursor: MouseCursor.pointer;
+                            clicked => { root.permanent-delete(); }
+                        }
+                    }
+
+                    Rectangle {
+                        height: 26px;
+                        border-radius: 4px;
+                        border-width: 1px;
+                        border-color: Theme.field-border;
+                        background: root.files.length > 0 && empty-touch.has-hover ? Theme.hover : Theme.field-bg;
+                        opacity: root.files.length > 0 ? 1.0 : 0.45;
+                        HorizontalLayout {
+                            padding-left: 10px;
+                            padding-right: 10px;
+                            Text {
+                                text: "Empty Trash";
+                                font-size: 11px;
+                                color: Theme.text;
+                                vertical-alignment: center;
+                            }
+                        }
+                        empty-touch := TouchArea {
+                            enabled: root.files.length > 0;
+                            mouse-cursor: MouseCursor.pointer;
+                            clicked => { root.empty-trash(); }
+                        }
+                    }
+                }
+
+                Rectangle {
+                    y: parent.height - 1px;
+                    height: 1px;
+                    background: Theme.separator;
+                }
+            }
+
+            // ── RECENT FILES + BOOKMARK GROUPS BAR ───────────────────────
+            if root.browse-state == BrowseState.Recent : Rectangle {
+                height: 38px;
+                background: Theme.sidebar-bg;
+
+                HorizontalLayout {
+                    padding-left: 14px;
+                    padding-right: 14px;
+                    spacing: 6px;
+
+                    Text {
+                        text: "Recent";
+                        font-size: 12px;
+                        font-weight: 600;
+                        color: Theme.text;
+                        vertical-alignment: center;
+                    }
+
+                    Rectangle { width: 6px; }
+
+                    Rectangle {
+                        height: 24px;
+                        border-radius: 12px;
+                        border-width: 1px;
+                        border-color: root.selected-recent-group == "" ? Theme.accent : Theme.field-border;
+                        background: root.selected-recent-group == "" ? Theme.selected : (all-grp-touch.has-hover ? Theme.hover : Theme.field-bg);
+                        HorizontalLayout {
+                            padding-left: 10px;
+                            padding-right: 10px;
+                            Text {
+                                text: "All";
+                                font-size: 11px;
+                                color: root.selected-recent-group == "" ? Theme.accent : Theme.text;
+                                vertical-alignment: center;
+                            }
+                        }
+                        all-grp-touch := TouchArea {
+                            mouse-cursor: MouseCursor.pointer;
+                            clicked => { root.recent-group-selected(""); }
+                        }
+                    }
+
+                    for grp in root.recent-groups : Rectangle {
+                        height: 24px;
+                        border-radius: 12px;
+                        border-width: 1px;
+                        border-color: root.selected-recent-group == grp ? Theme.accent : Theme.field-border;
+                        background: root.selected-recent-group == grp ? Theme.selected : (grp-touch.has-hover ? Theme.hover : Theme.field-bg);
+                        HorizontalLayout {
+                            padding-left: 10px;
+                            padding-right: 10px;
+                            Text {
+                                text: grp;
+                                font-size: 11px;
+                                color: root.selected-recent-group == grp ? Theme.accent : Theme.text;
+                                vertical-alignment: center;
+                            }
+                        }
+                        grp-touch := TouchArea {
+                            mouse-cursor: MouseCursor.pointer;
+                            clicked => { root.recent-group-selected(grp); }
+                        }
+                    }
+
+                    Rectangle { horizontal-stretch: 1; }
+
+                    Rectangle {
+                        height: 26px;
+                        border-radius: 4px;
+                        border-width: 1px;
+                        border-color: Theme.field-border;
+                        background: root.selected-index >= 0 && rem-rec-touch.has-hover ? Theme.hover : Theme.field-bg;
+                        opacity: root.selected-index >= 0 ? 1.0 : 0.45;
+                        HorizontalLayout {
+                            padding-left: 10px;
+                            padding-right: 10px;
+                            Text {
+                                text: "Remove";
+                                font-size: 11px;
+                                color: Theme.text;
+                                vertical-alignment: center;
+                            }
+                        }
+                        rem-rec-touch := TouchArea {
+                            enabled: root.selected-index >= 0;
+                            mouse-cursor: MouseCursor.pointer;
+                            clicked => { root.delete(); }
+                        }
+                    }
+
+                    Rectangle {
+                        height: 26px;
+                        border-radius: 4px;
+                        border-width: 1px;
+                        border-color: Theme.field-border;
+                        background: root.files.length > 0 && clr-rec-touch.has-hover ? Theme.hover : Theme.field-bg;
+                        opacity: root.files.length > 0 ? 1.0 : 0.45;
+                        HorizontalLayout {
+                            padding-left: 10px;
+                            padding-right: 10px;
+                            Text {
+                                text: "Clear";
+                                font-size: 11px;
+                                color: Theme.text;
+                                vertical-alignment: center;
+                            }
+                        }
+                        clr-rec-touch := TouchArea {
+                            enabled: root.files.length > 0;
+                            mouse-cursor: MouseCursor.pointer;
+                            clicked => { root.clear-recent(); }
+                        }
+                    }
+                }
+
+                Rectangle {
+                    y: parent.height - 1px;
+                    height: 1px;
+                    background: Theme.separator;
+                }
+            }
+
+            scroll := ScrollArea {
+                horizontal-stretch: 1;
+                vertical-stretch: 1;
+                content-width: root.scroll-content-w;
+                content-height: root.content-h;
 
             // ── HOME: show drive cards ───────────────────────────────────────
             if root.browse-state == BrowseState.Home : VerticalLayout {
@@ -329,14 +587,47 @@ export component ContentPane inherits Rectangle {
                 Rectangle { }
             }
 
-            // ── DIRECTORY: grid-like views
+            // ── DIRECTORY / TRASH / RECENT: empty state ──────────────────
+            if (root.browse-state == BrowseState.Trash || root.browse-state == BrowseState.Recent)
+                && root.files.length == 0 : Rectangle {
+                horizontal-stretch: 1;
+                vertical-stretch: 1;
+                min-height: 260px;
+
+                VerticalLayout {
+                    alignment: center;
+                    spacing: 10px;
+
+                    Text {
+                        text: root.browse-state == BrowseState.Trash ? "Trash is empty." : "No recent files.";
+                        font-size: 13px;
+                        color: Theme.text-muted;
+                        horizontal-alignment: TextHorizontalAlignment.center;
+                        vertical-alignment: TextVerticalAlignment.center;
+                    }
+                }
+            }
+
+            // ── DIRECTORY / TRASH / RECENT: grid-like views
             // (Extra large / Large / Medium / Small icons / Tiles) ──────────
             // الـTouchArea الأب يعيد سلوك النقر على المساحة الفارغة ويتيح
             // Ctrl+Wheel فوق الفراغ، بدون أن يسرق نقرات البطاقات.
-            if root.browse-state == BrowseState.Directory && root.is-grid : TouchArea {
+            if root.show-file-views && root.files.length > 0 && root.is-grid : grid-bg := TouchArea {
                 clicked => {
                     root.selected-index = -1;
                     fs.focus();
+                }
+                pointer-event(event) => {
+                    if (event.kind == PointerEventKind.up && event.button == PointerEventButton.right) {
+                        root.selected-index = -1;
+                        fs.focus();
+                        root.context-menu-requested(
+                            "",
+                            false,
+                            grid-bg.absolute-position.x + grid-bg.mouse-x,
+                            grid-bg.absolute-position.y + grid-bg.mouse-y
+                        );
+                    }
                 }
                 scroll-event(event) => {
                     if (event.modifiers.control && root.icon-mode) {
@@ -375,7 +666,7 @@ export component ContentPane inherits Rectangle {
                         }
                         double-clicked => {
                             root.selected-index = i;
-                            if (entry.is-dir) {
+                            if (root.browse-state == BrowseState.Directory && entry.is-dir) {
                                 root.navigate-to(entry.name);
                             } else {
                                 root.activate-selected();
@@ -392,14 +683,26 @@ export component ContentPane inherits Rectangle {
                 }
             }
 
-            // ── DIRECTORY: Details view (resizable/sortable table) ──────────
+            // ── DIRECTORY / TRASH / RECENT: Details view (resizable/sortable table) ──────────
             // The TouchArea wrapper only catches wheel events over empty space;
             // rows and header cells have their own TouchAreas and still win
             // normal clicks. Ctrl+Wheel zooms the shared list size.
-            if root.browse-state == BrowseState.Directory && root.view-mode == ViewMode.Details : TouchArea {
+            if root.show-file-views && root.files.length > 0 && root.view-mode == ViewMode.Details : details-bg := TouchArea {
                 clicked => {
                     root.selected-index = -1;
                     fs.focus();
+                }
+                pointer-event(event) => {
+                    if (event.kind == PointerEventKind.up && event.button == PointerEventButton.right) {
+                        root.selected-index = -1;
+                        fs.focus();
+                        root.context-menu-requested(
+                            "",
+                            false,
+                            details-bg.absolute-position.x + details-bg.mouse-x,
+                            details-bg.absolute-position.y + details-bg.mouse-y
+                        );
+                    }
                 }
                 scroll-event(event) => {
                     if (event.modifiers.control) {
@@ -490,7 +793,7 @@ export component ContentPane inherits Rectangle {
                         }
                         double-clicked => {
                             root.selected-index = i;
-                            if (entry.is-dir) {
+                            if (root.browse-state == BrowseState.Directory && entry.is-dir) {
                                 root.navigate-to(entry.name);
                             } else {
                                 root.activate-selected();
@@ -504,12 +807,24 @@ export component ContentPane inherits Rectangle {
                 }
             }
 
-            // ── DIRECTORY: List / Content views ─────────────────────────────
-            if root.browse-state == BrowseState.Directory
-                && (root.view-mode == ViewMode.List || root.view-mode == ViewMode.Content) : TouchArea {
+            // ── DIRECTORY / TRASH / RECENT: List / Content views ─────────────────────────────
+            if root.show-file-views && root.files.length > 0
+                && (root.view-mode == ViewMode.List || root.view-mode == ViewMode.Content) : list-bg := TouchArea {
                 clicked => {
                     root.selected-index = -1;
                     fs.focus();
+                }
+                pointer-event(event) => {
+                    if (event.kind == PointerEventKind.up && event.button == PointerEventButton.right) {
+                        root.selected-index = -1;
+                        fs.focus();
+                        root.context-menu-requested(
+                            "",
+                            false,
+                            list-bg.absolute-position.x + list-bg.mouse-x,
+                            list-bg.absolute-position.y + list-bg.mouse-y
+                        );
+                    }
                 }
                 scroll-event(event) => {
                     if (event.modifiers.control) {
@@ -543,7 +858,7 @@ export component ContentPane inherits Rectangle {
                         }
                         double-clicked => {
                             root.selected-index = i;
-                            if (entry.is-dir) {
+                            if (root.browse-state == BrowseState.Directory && entry.is-dir) {
                                 root.navigate-to(entry.name);
                             } else {
                                 root.activate-selected();
@@ -578,10 +893,27 @@ export component ContentPane inherits Rectangle {
             }
 
             // ── EMPTY ────────────────────────────────────────────────────────
-            if root.browse-state == BrowseState.Empty : Rectangle {
+            if root.browse-state == BrowseState.Empty : empty-bg := TouchArea {
                 horizontal-stretch: 1;
                 vertical-stretch: 1;
                 min-height: 300px;
+
+                clicked => {
+                    root.selected-index = -1;
+                    fs.focus();
+                }
+                pointer-event(event) => {
+                    if (event.kind == PointerEventKind.up && event.button == PointerEventButton.right) {
+                        root.selected-index = -1;
+                        fs.focus();
+                        root.context-menu-requested(
+                            "",
+                            false,
+                            empty-bg.absolute-position.x + empty-bg.mouse-x,
+                            empty-bg.absolute-position.y + empty-bg.mouse-y
+                        );
+                    }
+                }
 
                 VerticalLayout {
                     alignment: center;
@@ -596,6 +928,7 @@ export component ContentPane inherits Rectangle {
                     }
                 }
             }
+        }
         }
     }
 }
