@@ -1,5 +1,5 @@
 import { Theme, ThemePreference } from "theme.slint";
-import { DiskInfo, FileDetails, FileEntry, BrowseState, ViewMode, SortField, SortOrder, AppChoice, PinnedFolder, ItemProperties } from "types.slint";
+import { DiskInfo, FileDetails, FileEntry, BrowseState, ViewMode, SortField, SortOrder, AppChoice, PinnedFolder, ItemProperties, TabItem } from "types.slint";
 import { TabsBar } from "sections/tabs-bar.slint";
 import { CommandBar } from "sections/command-bar.slint";
 import { AddressBar } from "sections/address-bar.slint";
@@ -15,7 +15,7 @@ import { OpenWithDialog } from "components/open-with-dialog.slint";
 import { RenameDialog, ConfirmDialog, PropertiesDialog } from "components/dialogs.slint";
 import { ViewModeUtils } from "view-mode-utils.slint";
 
-export { DiskInfo, FileDetails, FileEntry, BrowseState, ViewMode, SortField, SortOrder, AppChoice, PinnedFolder, ItemProperties, Theme, ThemePreference }
+export { DiskInfo, FileDetails, FileEntry, BrowseState, ViewMode, SortField, SortOrder, AppChoice, PinnedFolder, ItemProperties, TabItem, Theme, ThemePreference }
 
 export component AppWindow inherits Window {
     title: root.browse-state == BrowseState.Trash
@@ -103,11 +103,14 @@ export component AppWindow inherits Window {
     // Selected file details for the right Details pane
     in property <FileDetails> selected-details;
 
-    // Clipboard state & special views (Trash / Recent / Pinned)
+    // Clipboard state & special views (Trash / Recent / Pinned / Tabs / Settings toggles)
     in-out property <bool> can-paste: false;
     in property <[string]> recent-groups: [];
     in-out property <string> selected-recent-group: "";
     in property <[PinnedFolder]> pinned-folders: [];
+    in property <[TabItem]> tabs: [];
+    in-out property <bool> tabs-enabled: true;
+    in-out property <bool> thumbnails-enabled: true;
 
     // Toggle for right Details pane
     in-out property <bool> show-details: true;
@@ -204,6 +207,14 @@ export component AppWindow inherits Window {
     callback apply-properties-permissions(bool, bool, bool, bool, bool, bool, bool, bool, bool);
     callback open-item-location();
     callback prepare-context-menu(string);
+    callback new-tab();
+    callback close-tab(int);
+    callback close-current-tab();
+    callback switch-tab(int);
+    callback next-tab();
+    callback open-in-new-tab();
+    callback tabs-enabled-toggled(bool);
+    callback thumbnails-enabled-toggled(bool);
 
     // Can we go back/forward?
     in property <bool> can-go-back: false;
@@ -212,7 +223,12 @@ export component AppWindow inherits Window {
 
     if !root.show-settings : VerticalLayout {
         TabsBar {
+            tabs: root.tabs;
+            tabs-enabled: root.tabs-enabled;
             settings-requested => { root.show-settings = true; }
+            switch-tab(idx) => { root.switch-tab(idx); }
+            close-tab(idx) => { root.close-tab(idx); }
+            new-tab => { root.new-tab(); }
         }
 
         CommandBar {
@@ -315,6 +331,10 @@ export component AppWindow inherits Window {
                 copy => { root.copy(); }
                 cut => { root.cut(); }
                 paste => { root.paste(); }
+                new-tab => { root.new-tab(); }
+                close-tab => { root.close-current-tab(); }
+                next-tab => { root.next-tab(); }
+                open-in-new-tab => { root.open-in-new-tab(); }
                 toggle-details => {
                     root.show-details = !root.show-details;
                     if root.show-details {
@@ -363,9 +383,13 @@ export component AppWindow inherits Window {
     }
 
     if root.show-settings : SettingsPage {
+        tabs-enabled <=> root.tabs-enabled;
+        thumbnails-enabled <=> root.thumbnails-enabled;
         go-back => { root.show-settings = false; }
         theme-selected(pref) => { root.theme-selected(pref); }
         custom-colors-changed => { root.custom-colors-changed(); }
+        tabs-enabled-toggled(val) => { root.tabs-enabled-toggled(val); }
+        thumbnails-enabled-toggled(val) => { root.thumbnails-enabled-toggled(val); }
     }
 
     // Full-window View dropdown. Drawn last so it sits above every section;
@@ -417,6 +441,7 @@ export component AppWindow inherits Window {
         can-paste: root.can-paste && (root.browse-state == BrowseState.Directory || root.browse-state == BrowseState.Empty);
         in-trash: root.browse-state == BrowseState.Trash;
         in-recent: root.browse-state == BrowseState.Recent;
+        tabs-enabled: root.tabs-enabled;
 
         open-requested => {
             root.context-menu-visible = false;
@@ -429,6 +454,10 @@ export component AppWindow inherits Window {
         open-with-requested => {
             root.context-menu-visible = false;
             root.open-with(root.context-menu-file);
+        }
+        open-new-tab-requested => {
+            root.context-menu-visible = false;
+            root.open-in-new-tab();
         }
         open-new-window-requested => {
             root.context-menu-visible = false;
