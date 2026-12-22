@@ -24,6 +24,7 @@ export component ContentPane inherits Rectangle {
     in-out property <SortField> sort-field: SortField.Name;
     in-out property <SortOrder> sort-order: SortOrder.Ascending;
     in-out property <int> selected-index: -1;
+    in property <int> selected-count: 0;
 
     // Details column widths. They live here so the header and every row
     // share exactly the same values while the user drags a column edge.
@@ -50,6 +51,10 @@ export component ContentPane inherits Rectangle {
     callback empty-trash();
     callback recent-group-selected(string);
     callback clear-recent();
+    callback item-clicked(int, bool, bool);
+    callback item-right-clicked(int);
+    callback select-all();
+    callback clear-selection();
     callback copy();
     callback cut();
     callback paste();
@@ -195,6 +200,10 @@ export component ContentPane inherits Rectangle {
                     root.new-folder();
                     return accept;
                 }
+                if (ev.text == "a" || ev.text == "A") {
+                    root.select-all();
+                    return accept;
+                }
                 if (ev.text == "h" || ev.text == "H") {
                     root.toggle-hidden();
                     return accept;
@@ -267,13 +276,13 @@ export component ContentPane inherits Rectangle {
             }
             if (ev.text == Key.Home) {
                 if (root.item-count > 0) {
-                    root.selected-index = 0;
+                    root.item-clicked(0, false, false);
                 }
                 return accept;
             }
             if (ev.text == Key.End) {
                 if (root.item-count > 0) {
-                    root.selected-index = root.item-count - 1;
+                    root.item-clicked(root.item-count - 1, false, false);
                 }
                 return accept;
             }
@@ -290,7 +299,7 @@ export component ContentPane inherits Rectangle {
                 return accept;
             }
             if (ev.text == Key.Escape) {
-                root.selected-index = -1;
+                root.clear-selection();
                 return accept;
             }
             if (ev.text == Key.Return) {
@@ -352,20 +361,20 @@ export component ContentPane inherits Rectangle {
                         border-radius: 4px;
                         border-width: 1px;
                         border-color: Theme.field-border;
-                        background: root.selected-index >= 0 && restore-touch.has-hover ? Theme.hover : Theme.field-bg;
-                        opacity: root.selected-index >= 0 ? 1.0 : 0.45;
+                        background: (root.selected-index >= 0 || root.selected-count > 0) && restore-touch.has-hover ? Theme.hover : Theme.field-bg;
+                        opacity: (root.selected-index >= 0 || root.selected-count > 0) ? 1.0 : 0.45;
                         HorizontalLayout {
                             padding-left: 10px;
                             padding-right: 10px;
                             Text {
-                                text: "Restore";
+                                text: "Undelete";
                                 font-size: 11px;
                                 color: Theme.text;
                                 vertical-alignment: center;
                             }
                         }
                         restore-touch := TouchArea {
-                            enabled: root.selected-index >= 0;
+                            enabled: root.selected-index >= 0 || root.selected-count > 0;
                             mouse-cursor: MouseCursor.pointer;
                             clicked => { root.restore-selected(); }
                         }
@@ -376,20 +385,20 @@ export component ContentPane inherits Rectangle {
                         border-radius: 4px;
                         border-width: 1px;
                         border-color: Theme.field-border;
-                        background: root.selected-index >= 0 && del-perm-touch.has-hover ? Theme.hover : Theme.field-bg;
-                        opacity: root.selected-index >= 0 ? 1.0 : 0.45;
+                        background: (root.selected-index >= 0 || root.selected-count > 0) && del-perm-touch.has-hover ? Theme.hover : Theme.field-bg;
+                        opacity: (root.selected-index >= 0 || root.selected-count > 0) ? 1.0 : 0.45;
                         HorizontalLayout {
                             padding-left: 10px;
                             padding-right: 10px;
                             Text {
-                                text: "Delete permanently";
+                                text: "Full delete";
                                 font-size: 11px;
                                 color: Theme.text;
                                 vertical-alignment: center;
                             }
                         }
                         del-perm-touch := TouchArea {
-                            enabled: root.selected-index >= 0;
+                            enabled: root.selected-index >= 0 || root.selected-count > 0;
                             mouse-cursor: MouseCursor.pointer;
                             clicked => { root.permanent-delete(); }
                         }
@@ -634,12 +643,12 @@ export component ContentPane inherits Rectangle {
             // Ctrl+Wheel فوق الفراغ، بدون أن يسرق نقرات البطاقات.
             if root.show-file-views && root.files.length > 0 && root.is-grid : grid-bg := TouchArea {
                 clicked => {
-                    root.selected-index = -1;
+                    root.clear-selection();
                     fs.focus();
                 }
                 pointer-event(event) => {
                     if (event.kind == PointerEventKind.up && event.button == PointerEventButton.right) {
-                        root.selected-index = -1;
+                        root.clear-selection();
                         fs.focus();
                         root.context-menu-requested(
                             "",
@@ -673,19 +682,19 @@ export component ContentPane inherits Rectangle {
 
                     for entry[i] in root.files : FileCard {
                         entry: entry;
-                        selected: root.selected-index == i;
+                        selected: entry.selected || root.selected-index == i;
                         card-width: root.item-width;
                         card-height: root.item-height;
                         icon-size: root.icon-px;
                         label-beside-icon: root.view-mode == ViewMode.SmallIcons;
                         tile-mode: root.view-mode == ViewMode.Tiles;
                         zoom-enabled: root.icon-mode;
-                        clicked => {
-                            root.selected-index = i;
+                        clicked(ctrl, shift) => {
+                            root.item-clicked(i, ctrl, shift);
                             fs.focus();
                         }
                         double-clicked => {
-                            root.selected-index = i;
+                            root.item-clicked(i, false, false);
                             if (root.browse-state == BrowseState.Directory && entry.is-dir) {
                                 root.navigate-to(entry.name);
                             } else {
@@ -693,7 +702,7 @@ export component ContentPane inherits Rectangle {
                             }
                         }
                         right-clicked(x, y) => {
-                            root.selected-index = i;
+                            root.item-right-clicked(i);
                             root.context-menu-requested(entry.name, entry.is-dir, x, y);
                         }
                         zoom-requested(dir) => {
@@ -709,12 +718,12 @@ export component ContentPane inherits Rectangle {
             // normal clicks. Ctrl+Wheel zooms the shared list size.
             if root.show-file-views && root.files.length > 0 && root.view-mode == ViewMode.Details : details-bg := TouchArea {
                 clicked => {
-                    root.selected-index = -1;
+                    root.clear-selection();
                     fs.focus();
                 }
                 pointer-event(event) => {
                     if (event.kind == PointerEventKind.up && event.button == PointerEventButton.right) {
-                        root.selected-index = -1;
+                        root.clear-selection();
                         fs.focus();
                         root.context-menu-requested(
                             "",
@@ -806,13 +815,13 @@ export component ContentPane inherits Rectangle {
                         col-date-w: root.col-date-w;
                         col-type-w: root.col-type-w;
                         col-size-w: root.col-size-w;
-                        selected: root.selected-index == i;
-                        clicked => {
-                            root.selected-index = i;
+                        selected: entry.selected || root.selected-index == i;
+                        clicked(ctrl, shift) => {
+                            root.item-clicked(i, ctrl, shift);
                             fs.focus();
                         }
                         double-clicked => {
-                            root.selected-index = i;
+                            root.item-clicked(i, false, false);
                             if (root.browse-state == BrowseState.Directory && entry.is-dir) {
                                 root.navigate-to(entry.name);
                             } else {
@@ -820,7 +829,7 @@ export component ContentPane inherits Rectangle {
                             }
                         }
                         right-clicked(x, y) => {
-                            root.selected-index = i;
+                            root.item-right-clicked(i);
                             root.context-menu-requested(entry.name, entry.is-dir, x, y);
                         }
                     }
@@ -831,12 +840,12 @@ export component ContentPane inherits Rectangle {
             if root.show-file-views && root.files.length > 0
                 && (root.view-mode == ViewMode.List || root.view-mode == ViewMode.Content) : list-bg := TouchArea {
                 clicked => {
-                    root.selected-index = -1;
+                    root.clear-selection();
                     fs.focus();
                 }
                 pointer-event(event) => {
                     if (event.kind == PointerEventKind.up && event.button == PointerEventButton.right) {
-                        root.selected-index = -1;
+                        root.clear-selection();
                         fs.focus();
                         root.context-menu-requested(
                             "",
@@ -871,13 +880,13 @@ export component ContentPane inherits Rectangle {
                         mode: root.view-mode;
                         row-height: root.row-h;
                         icon-size: root.icon-px;
-                        selected: root.selected-index == i;
-                        clicked => {
-                            root.selected-index = i;
+                        selected: entry.selected || root.selected-index == i;
+                        clicked(ctrl, shift) => {
+                            root.item-clicked(i, ctrl, shift);
                             fs.focus();
                         }
                         double-clicked => {
-                            root.selected-index = i;
+                            root.item-clicked(i, false, false);
                             if (root.browse-state == BrowseState.Directory && entry.is-dir) {
                                 root.navigate-to(entry.name);
                             } else {
@@ -885,7 +894,7 @@ export component ContentPane inherits Rectangle {
                             }
                         }
                         right-clicked(x, y) => {
-                            root.selected-index = i;
+                            root.item-right-clicked(i);
                             root.context-menu-requested(entry.name, entry.is-dir, x, y);
                         }
                     }
@@ -919,12 +928,12 @@ export component ContentPane inherits Rectangle {
                 min-height: 300px;
 
                 clicked => {
-                    root.selected-index = -1;
+                    root.clear-selection();
                     fs.focus();
                 }
                 pointer-event(event) => {
                     if (event.kind == PointerEventKind.up && event.button == PointerEventButton.right) {
-                        root.selected-index = -1;
+                        root.clear-selection();
                         fs.focus();
                         root.context-menu-requested(
                             "",
