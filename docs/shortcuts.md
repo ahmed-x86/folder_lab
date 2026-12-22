@@ -21,3 +21,7 @@
 | `Ctrl + 2` | Switch to Details view |
 | `Ctrl + +` / `Ctrl + -` / `Ctrl + Scroll` | Zoom icons or list size |
 | `Ctrl + D` or `Alt + P` | Show or hide the Details pane |
+| `Ctrl + T` | Open a new tab (when Tabs are enabled) |
+| `Ctrl + W` | Close the current tab |
+| `Ctrl + Tab` | Switch to the next tab |
+| `Ctrl + Enter` | Open the selected folder in a new tab |
