@@ -267,11 +267,88 @@ component SettingsCategoryCard inherits Rectangle {
     }
 }
 
+// Toggle switch row on the Settings page
+component SettingsToggleCard inherits Rectangle {
+    in property <string> title;
+    in property <string> subtitle;
+    in-out property <bool> checked: true;
+    callback toggled(bool);
+
+    height: 60px;
+    max-width: 640px;
+    border-radius: 8px;
+    border-width: 1px;
+    border-color: Theme.field-border;
+    background: touch.has-hover ? Theme.hover : Theme.field-bg;
+
+    HorizontalLayout {
+        padding-left: 16px;
+        padding-right: 16px;
+        spacing: 14px;
+
+        VerticalLayout {
+            horizontal-stretch: 1;
+            alignment: center;
+            spacing: 2px;
+
+            Text {
+                text: root.title;
+                font-size: 13px;
+                font-weight: 600;
+                color: Theme.text;
+                horizontal-alignment: left;
+            }
+
+            Text {
+                text: root.subtitle;
+                font-size: 11px;
+                color: Theme.text-secondary;
+                horizontal-alignment: left;
+            }
+        }
+
+        VerticalLayout {
+            alignment: center;
+
+            Rectangle {
+                width: 40px;
+                height: 22px;
+                border-radius: 11px;
+                border-width: 1px;
+                border-color: root.checked ? Theme.accent : Theme.field-border;
+                background: root.checked ? Theme.accent : Theme.bg;
+
+                Rectangle {
+                    x: root.checked ? 20px : 3px;
+                    y: 3px;
+                    width: 14px;
+                    height: 14px;
+                    border-radius: 7px;
+                    background: root.checked ? Theme.bg : Theme.text-secondary;
+                }
+            }
+        }
+    }
+
+    touch := TouchArea {
+        mouse-cursor: MouseCursor.pointer;
+        clicked => {
+            root.checked = !root.checked;
+            root.toggled(root.checked);
+        }
+    }
+}
+
 export component SettingsPage inherits Rectangle {
     background: Theme.bg;
 
+    in-out property <bool> tabs-enabled: true;
+    in-out property <bool> thumbnails-enabled: true;
+
     callback theme-selected(ThemePreference);
     callback custom-colors-changed();
+    callback tabs-enabled-toggled(bool);
+    callback thumbnails-enabled-toggled(bool);
     callback go-back();
 
     // "" = Settings main menu, "theme" = Theme subpage
@@ -359,6 +436,27 @@ export component SettingsPage inherits Rectangle {
                     subtitle: "Personalize your colors and appearance presets";
                     icon: @image-url("../icons/palette.svg");
                     clicked => { root.current-subpage = "theme"; }
+                }
+
+                Text {
+                    text: "Behavior & Appearance";
+                    font-size: 14px;
+                    font-weight: 600;
+                    color: Theme.text;
+                }
+
+                SettingsToggleCard {
+                    title: "Tabs";
+                    subtitle: "Show folder tabs at the top of the window (Ctrl+T / Ctrl+W)";
+                    checked <=> root.tabs-enabled;
+                    toggled(val) => { root.tabs-enabled-toggled(val); }
+                }
+
+                SettingsToggleCard {
+                    title: "Image thumbnails";
+                    subtitle: "Show image and SVG thumbnails instead of generic file icons";
+                    checked <=> root.thumbnails-enabled;
+                    toggled(val) => { root.thumbnails-enabled-toggled(val); }
                 }
 
                 SettingsCategoryCard {
