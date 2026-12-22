@@ -110,7 +110,7 @@ export component CommandBar inherits Rectangle {
         // Copy
         ToolbarButton {
             icon: @image-url("../icons/copy.svg");
-            enabled: root.has-selection;
+            enabled: root.has-selection && root.in-directory;
             clicked => { root.copy(); }
         }
 
@@ -124,7 +124,7 @@ export component CommandBar inherits Rectangle {
         // Rename
         ToolbarButton {
             icon: @image-url("../icons/rename.svg");
-            enabled: root.has-selection;
+            enabled: root.has-selection && root.in-directory;
             clicked => { root.rename(); }
         }
 
