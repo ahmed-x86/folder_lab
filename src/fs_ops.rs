@@ -419,6 +419,7 @@ pub fn read_directory(
 
                     Some(FileEntry {
                         name: name.into(),
+                        path: e.path().to_string_lossy().into_owned().into(),
                         is_dir,
                         size: size_str.into(),
                         size_bytes: len as i32,
@@ -526,6 +527,357 @@ pub fn get_file_details(item_path: &Path, icon_theme: &IconTheme) -> FileDetails
     }
 }
 
+/// Removes a file, symlink, or directory recursively (never following symlinks).
+pub fn remove_entry(path: &Path) -> std::io::Result<()> {
+    let meta = fs::symlink_metadata(path)?;
+    if meta.file_type().is_dir() {
+        fs::remove_dir_all(path)
+    } else {
+        fs::remove_file(path)
+    }
+}
+
+fn split_name_for_suffix(name: &str, is_dir: bool) -> (&str, &str) {
+    if is_dir {
+        return (name, "");
+    }
+    match name.rfind('.') {
+        Some(idx) if idx > 0 => (&name[..idx], &name[idx..]),
+        _ => (name, ""),
+    }
+}
+
+/// Returns a non-colliding destination path inside `dest_dir`.
+pub fn unique_destination(dest_dir: &Path, name: &std::ffi::OsStr, is_dir: bool, copy_suffix: bool) -> std::path::PathBuf {
+    let candidate = dest_dir.join(name);
+    if fs::symlink_metadata(&candidate).is_err() {
+        return candidate;
+    }
+
+    let name_str = name.to_string_lossy();
+    let (stem, ext) = split_name_for_suffix(&name_str, is_dir);
+
+    if copy_suffix {
+        let first = dest_dir.join(format!("{stem} - Copy{ext}"));
+        if fs::symlink_metadata(&first).is_err() {
+            return first;
+        }
+        let mut n = 2usize;
+        loop {
+            let next = dest_dir.join(format!("{stem} - Copy ({n}){ext}"));
+            if fs::symlink_metadata(&next).is_err() {
+                return next;
+            }
+            n += 1;
+        }
+    } else {
+        let mut n = 2usize;
+        loop {
+            let next = dest_dir.join(format!("{stem} ({n}){ext}"));
+            if fs::symlink_metadata(&next).is_err() {
+                return next;
+            }
+            n += 1;
+        }
+    }
+}
+
+/// Copies a file, symlink, or directory tree from `src` to `dest`.
+pub fn copy_entry(src: &Path, dest: &Path) -> std::io::Result<()> {
+    let meta = fs::symlink_metadata(src)?;
+    if meta.file_type().is_symlink() {
+        let target = fs::read_link(src)?;
+        return std::os::unix::fs::symlink(target, dest);
+    }
+    if meta.file_type().is_dir() {
+        if let (Ok(src_canon), Some(dest_parent)) = (fs::canonicalize(src), dest.parent()) {
+            if let Ok(parent_canon) = fs::canonicalize(dest_parent) {
+                if parent_canon == src_canon || parent_canon.starts_with(&src_canon) {
+                    return Err(std::io::Error::new(
+                        std::io::ErrorKind::InvalidInput,
+                        "cannot copy a folder into itself",
+                    ));
+                }
+            }
+        }
+        fs::create_dir_all(dest)?;
+        for entry in fs::read_dir(src)? {
+            let entry = entry?;
+            copy_entry(&entry.path(), &dest.join(entry.file_name()))?;
+        }
+        return Ok(());
+    }
+    fs::copy(src, dest)?;
+    Ok(())
+}
+
+/// Moves `src` to `dest`, falling back to recursive copy + remove across filesystems.
+pub fn move_entry(src: &Path, dest: &Path) -> std::io::Result<()> {
+    if src == dest {
+        return Ok(());
+    }
+    match fs::rename(src, dest) {
+        Ok(()) => Ok(()),
+        Err(err) if err.raw_os_error() == Some(libc::EXDEV) => {
+            copy_entry(src, dest)?;
+            remove_entry(src)
+        }
+        Err(err) => Err(err),
+    }
+}
+
+/// Creates a symbolic link shortcut in `dest_dir` pointing to `target`.
+pub fn create_shortcut(target: &Path, dest_dir: &Path) -> std::io::Result<std::path::PathBuf> {
+    let base_name = target
+        .file_name()
+        .map(|n| n.to_string_lossy().into_owned())
+        .filter(|s| !s.is_empty())
+        .unwrap_or_else(|| "Shortcut".to_string());
+    let shortcut_name = format!("{base_name} - Shortcut");
+    let dest = unique_destination(dest_dir, std::ffi::OsStr::new(&shortcut_name), true, false);
+    std::os::unix::fs::symlink(target, &dest)?;
+    Ok(dest)
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PermissionsInfo {
+    pub owner: String,
+    pub group: String,
+    pub mode: u32,
+    pub owner_r: bool,
+    pub owner_w: bool,
+    pub owner_x: bool,
+    pub group_r: bool,
+    pub group_w: bool,
+    pub group_x: bool,
+    pub other_r: bool,
+    pub other_w: bool,
+    pub other_x: bool,
+}
+
+impl PermissionsInfo {
+    pub fn octal_string(&self) -> String {
+        format!("{:03o}", self.mode & 0o777)
+    }
+
+    pub fn from_flags(
+        owner_r: bool,
+        owner_w: bool,
+        owner_x: bool,
+        group_r: bool,
+        group_w: bool,
+        group_x: bool,
+        other_r: bool,
+        other_w: bool,
+        other_x: bool,
+        existing_mode: u32,
+    ) -> u32 {
+        let mut bits = existing_mode & !0o777;
+        if owner_r { bits |= 0o400; }
+        if owner_w { bits |= 0o200; }
+        if owner_x { bits |= 0o100; }
+        if group_r { bits |= 0o040; }
+        if group_w { bits |= 0o020; }
+        if group_x { bits |= 0o010; }
+        if other_r { bits |= 0o004; }
+        if other_w { bits |= 0o002; }
+        if other_x { bits |= 0o001; }
+        bits
+    }
+}
+
+fn uid_name(uid: u32) -> String {
+    let pw = unsafe { libc::getpwuid(uid) };
+    if !pw.is_null() {
+        let name_ptr = unsafe { (*pw).pw_name };
+        if !name_ptr.is_null() {
+            let cstr = unsafe { std::ffi::CStr::from_ptr(name_ptr) };
+            if let Ok(s) = cstr.to_str() {
+                return s.to_string();
+            }
+        }
+    }
+    uid.to_string()
+}
+
+fn gid_name(gid: u32) -> String {
+    let gr = unsafe { libc::getgrgid(gid) };
+    if !gr.is_null() {
+        let name_ptr = unsafe { (*gr).gr_name };
+        if !name_ptr.is_null() {
+            let cstr = unsafe { std::ffi::CStr::from_ptr(name_ptr) };
+            if let Ok(s) = cstr.to_str() {
+                return s.to_string();
+            }
+        }
+    }
+    gid.to_string()
+}
+
+pub fn get_permissions(path: &Path) -> std::io::Result<PermissionsInfo> {
+    use std::os::unix::fs::MetadataExt;
+    let meta = fs::symlink_metadata(path)?;
+    let mode = meta.mode();
+    Ok(PermissionsInfo {
+        owner: uid_name(meta.uid()),
+        group: gid_name(meta.gid()),
+        mode,
+        owner_r: (mode & 0o400) != 0,
+        owner_w: (mode & 0o200) != 0,
+        owner_x: (mode & 0o100) != 0,
+        group_r: (mode & 0o040) != 0,
+        group_w: (mode & 0o020) != 0,
+        group_x: (mode & 0o010) != 0,
+        other_r: (mode & 0o004) != 0,
+        other_w: (mode & 0o002) != 0,
+        other_x: (mode & 0o001) != 0,
+    })
+}
+
+pub fn set_permissions_mode(path: &Path, mode: u32) -> std::io::Result<()> {
+    use std::os::unix::fs::PermissionsExt;
+    fs::set_permissions(path, fs::Permissions::from_mode(mode & 0o7777))
+}
+
+pub fn is_archive_path(path: &Path) -> bool {
+    let lower = path
+        .file_name()
+        .and_then(|n| n.to_str())
+        .map(str::to_ascii_lowercase)
+        .unwrap_or_default();
+    [
+        ".zip", ".tar", ".tar.gz", ".tgz", ".tar.xz", ".txz", ".tar.bz2", ".tbz2", ".tar.zst",
+        ".7z",
+    ]
+    .iter()
+    .any(|ext| lower.ends_with(ext))
+}
+
+fn has_tool(name: &str) -> bool {
+    let Some(path) = std::env::var_os("PATH") else {
+        return false;
+    };
+    std::env::split_paths(&path).any(|dir| dir.join(name).is_file())
+}
+
+/// Compresses `src` into `dest_dir` as a `.zip` (or `.tar.gz` fallback).
+pub fn compress_entry(src: &Path, dest_dir: &Path) -> Result<std::path::PathBuf, String> {
+    let parent = src.parent().unwrap_or(dest_dir);
+    let base_name = src
+        .file_name()
+        .map(|n| n.to_string_lossy().into_owned())
+        .filter(|s| !s.is_empty())
+        .ok_or_else(|| "invalid item name".to_string())?;
+
+    if has_tool("zip") {
+        let candidate_name = format!("{base_name}.zip");
+        let archive_path = unique_destination(dest_dir, std::ffi::OsStr::new(&candidate_name), false, false);
+        let status = std::process::Command::new("zip")
+            .arg("-r")
+            .arg("-q")
+            .arg(&archive_path)
+            .arg(&base_name)
+            .current_dir(parent)
+            .status()
+            .map_err(|e| format!("could not run zip: {e}"))?;
+        if !status.success() {
+            return Err("zip command failed".to_string());
+        }
+        return Ok(archive_path);
+    }
+
+    if has_tool("tar") {
+        let candidate_name = format!("{base_name}.tar.gz");
+        let archive_path = unique_destination(dest_dir, std::ffi::OsStr::new(&candidate_name), false, false);
+        let status = std::process::Command::new("tar")
+            .arg("-czf")
+            .arg(&archive_path)
+            .arg(&base_name)
+            .current_dir(parent)
+            .status()
+            .map_err(|e| format!("could not run tar: {e}"))?;
+        if !status.success() {
+            return Err("tar command failed".to_string());
+        }
+        return Ok(archive_path);
+    }
+
+    Err("neither zip nor tar is installed".to_string())
+}
+
+/// Extracts `archive` into `dest_dir`.
+pub fn extract_archive_here(archive: &Path, dest_dir: &Path) -> Result<(), String> {
+    let lower = archive
+        .file_name()
+        .and_then(|n| n.to_str())
+        .map(str::to_ascii_lowercase)
+        .unwrap_or_default();
+
+    if lower.ends_with(".zip") {
+        let status = if has_tool("unzip") {
+            std::process::Command::new("unzip")
+                .arg("-o")
+                .arg("-q")
+                .arg(archive)
+                .arg("-d")
+                .arg(dest_dir)
+                .status()
+                .map_err(|e| format!("could not run unzip: {e}"))?
+        } else if has_tool("bsdtar") {
+            std::process::Command::new("bsdtar")
+                .arg("-xf")
+                .arg(archive)
+                .arg("-C")
+                .arg(dest_dir)
+                .status()
+                .map_err(|e| format!("could not run bsdtar: {e}"))?
+        } else if has_tool("7z") {
+            std::process::Command::new("7z")
+                .arg("x")
+                .arg("-y")
+                .arg(format!("-o{}", dest_dir.display()))
+                .arg(archive)
+                .status()
+                .map_err(|e| format!("could not run 7z: {e}"))?
+        } else {
+            return Err("no zip extraction tool found (unzip/bsdtar/7z)".to_string());
+        };
+        return if status.success() {
+            Ok(())
+        } else {
+            Err("archive extraction failed".to_string())
+        };
+    }
+
+    if lower.ends_with(".7z") {
+        let status = std::process::Command::new("7z")
+            .arg("x")
+            .arg("-y")
+            .arg(format!("-o{}", dest_dir.display()))
+            .arg(archive)
+            .status()
+            .map_err(|e| format!("could not run 7z: {e}"))?;
+        return if status.success() {
+            Ok(())
+        } else {
+            Err("7z extraction failed".to_string())
+        };
+    }
+
+    let status = std::process::Command::new("tar")
+        .arg("-xf")
+        .arg(archive)
+        .arg("-C")
+        .arg(dest_dir)
+        .status()
+        .map_err(|e| format!("could not run tar: {e}"))?;
+    if status.success() {
+        Ok(())
+    } else {
+        Err("tar extraction failed".to_string())
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -605,5 +957,78 @@ mod tests {
         assert_eq!(details.files_count.as_str(), "Calculating...");
 
         let _ = fs::remove_dir_all(&temp_dir);
+    }
+
+    #[test]
+    fn test_copy_move_and_unique_destination() {
+        let root = std::env::temp_dir().join(format!("folder_lab_test_copy_move_{}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        let src_dir = root.join("src");
+        let dst_dir = root.join("dst");
+        fs::create_dir_all(src_dir.join("nested")).unwrap();
+        fs::create_dir_all(&dst_dir).unwrap();
+
+        let file_a = src_dir.join("note.txt");
+        fs::write(&file_a, b"hello").unwrap();
+        fs::write(src_dir.join("nested/sub.txt"), b"world").unwrap();
+
+        // Same-folder copy produces "- Copy" then "- Copy (2)"
+        let copy1 = unique_destination(&src_dir, std::ffi::OsStr::new("note.txt"), false, true);
+        assert_eq!(copy1.file_name().unwrap(), "note - Copy.txt");
+        copy_entry(&file_a, &copy1).unwrap();
+
+        let copy2 = unique_destination(&src_dir, std::ffi::OsStr::new("note.txt"), false, true);
+        assert_eq!(copy2.file_name().unwrap(), "note - Copy (2).txt");
+
+        // Recursive directory copy & move
+        let copied_dir = dst_dir.join("nested");
+        copy_entry(&src_dir.join("nested"), &copied_dir).unwrap();
+        assert_eq!(fs::read_to_string(copied_dir.join("sub.txt")).unwrap(), "world");
+
+        // Reject copying a directory into itself
+        assert!(copy_entry(&src_dir, &src_dir.join("nested/self_copy")).is_err());
+
+        // Move file
+        let moved_file = dst_dir.join("note.txt");
+        move_entry(&file_a, &moved_file).unwrap();
+        assert!(!file_a.exists());
+        assert_eq!(fs::read_to_string(&moved_file).unwrap(), "hello");
+
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn test_permissions_and_shortcut_and_archive() {
+        let root = std::env::temp_dir().join(format!("folder_lab_test_misc_{}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        fs::create_dir_all(&root).unwrap();
+
+        let file = root.join("script.sh");
+        fs::write(&file, b"#!/bin/sh\necho ok\n").unwrap();
+
+        let info = get_permissions(&file).unwrap();
+        let new_mode = PermissionsInfo::from_flags(
+            true, true, true, true, false, true, false, false, false, info.mode,
+        );
+        set_permissions_mode(&file, new_mode).unwrap();
+        let updated = get_permissions(&file).unwrap();
+        assert_eq!(updated.octal_string(), "750");
+        assert!(updated.owner_x);
+
+        let shortcut = create_shortcut(&file, &root).unwrap();
+        assert!(fs::symlink_metadata(&shortcut).unwrap().file_type().is_symlink());
+
+        assert!(is_archive_path(Path::new("demo.zip")));
+        assert!(is_archive_path(Path::new("demo.tar.gz")));
+        assert!(!is_archive_path(Path::new("demo.txt")));
+
+        let archive = compress_entry(&file, &root).unwrap();
+        assert!(archive.is_file());
+        let extract_dir = root.join("extracted");
+        fs::create_dir_all(&extract_dir).unwrap();
+        extract_archive_here(&archive, &extract_dir).unwrap();
+        assert!(extract_dir.join("script.sh").is_file());
+
+        let _ = fs::remove_dir_all(&root);
     }
 }
