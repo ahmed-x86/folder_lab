@@ -11,6 +11,7 @@ export struct DiskInfo {
 
 export struct FileEntry {
     name: string,
+    path: string,
     is-dir: bool,
     size: string,
     size-bytes: int,
@@ -49,10 +50,39 @@ export struct FileDetails {
     icon: image,
 }
 
+export struct PinnedFolder {
+    name: string,
+    path: string,
+}
+
+export struct ItemProperties {
+    name: string,
+    path: string,
+    file-type: string,
+    size: string,
+    date-modified: string,
+    owner: string,
+    group: string,
+    octal-mode: string,
+    owner-r: bool,
+    owner-w: bool,
+    owner-x: bool,
+    group-r: bool,
+    group-w: bool,
+    group-x: bool,
+    other-r: bool,
+    other-w: bool,
+    other-x: bool,
+    can-chmod: bool,
+    icon: image,
+}
+
 // What the content pane should display
 export enum BrowseState {
     Home,
     Directory,
+    Trash,
+    Recent,
     NoPermission,
     Empty,
 }
