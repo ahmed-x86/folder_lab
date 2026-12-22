@@ -56,6 +56,8 @@ export component CommandBar inherits Rectangle {
     background: Theme.ribbon-bg;
 
     in property <bool> has-selection: false;
+    in property <bool> can-paste: false;
+    in property <bool> in-directory: false;
     in property <bool> is-dir-selected: false;
     in-out property <ViewMode> view-mode: ViewMode.MediumIcons;
     in-out property <SortField> sort-field: SortField.Name;
@@ -92,6 +94,7 @@ export component CommandBar inherits Rectangle {
             icon: @image-url("../icons/new-folder.svg");
             label: "New";
             has-dropdown: true;
+            enabled: root.in-directory;
             clicked => { root.new-folder(); }
         }
 
@@ -100,7 +103,7 @@ export component CommandBar inherits Rectangle {
         // Cut
         ToolbarButton {
             icon: @image-url("../icons/cut.svg");
-            enabled: root.has-selection;
+            enabled: root.has-selection && root.in-directory;
             clicked => { root.cut(); }
         }
 
@@ -114,6 +117,7 @@ export component CommandBar inherits Rectangle {
         // Paste
         ToolbarButton {
             icon: @image-url("../icons/paste.svg");
+            enabled: root.can-paste && root.in-directory;
             clicked => { root.paste(); }
         }
 
