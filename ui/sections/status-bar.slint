@@ -19,7 +19,7 @@ export component StatusBar inherits Rectangle {
         // Items count
         Text {
             text: root.selected-count > 0
-                ? "\{root.item-count} items | \{root.selected-count} item selected |"
+                ? "\{root.item-count} items | \{root.selected-count} \{root.selected-count == 1 ? "item" : "items"} selected |"
                 : "\{root.item-count} items |";
             font-size: 11px;
             color: Theme.text-secondary;
