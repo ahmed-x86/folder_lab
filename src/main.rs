@@ -1,5 +1,6 @@
 slint::include_modules!();
 
+mod bookmarks;
 mod config;
 mod fs_ops;
 mod icon_theme;
@@ -28,7 +29,6 @@ use crate::fs_ops::{
 };
 use crate::icon_theme::IconTheme;
 use crate::nav::{NavState, NavTarget};
-use crate::thumbnails::ThumbnailSize;
 
 impl From<ThemeChoice> for ThemePreference {
     fn from(choice: ThemeChoice) -> Self {
@@ -242,23 +242,68 @@ fn custom_from_ui(ui: &AppWindow) -> CustomColors {
     }
 }
 
-fn pinned_models_from_paths(paths: &[String]) -> ModelRc<PinnedFolder> {
-    let rows: Vec<PinnedFolder> = paths
-        .iter()
-        .map(|p| {
-            let pb = PathBuf::from(p);
-            let name = pb
-                .file_name()
-                .map(|n| n.to_string_lossy().into_owned())
-                .filter(|s| !s.is_empty())
-                .unwrap_or_else(|| p.clone());
-            PinnedFolder {
-                name: name.into(),
-                path: p.as_str().into(),
+fn build_sidebar_pins(
+    local_paths: &[String],
+    include_kde: bool,
+    include_gnome: bool,
+) -> ModelRc<PinnedFolder> {
+    let mut seen: std::collections::HashSet<PathBuf> = std::collections::HashSet::new();
+    let mut rows: Vec<PinnedFolder> = Vec::new();
+
+    for p in local_paths {
+        let pb = PathBuf::from(p);
+        if !seen.insert(pb.clone()) {
+            continue;
+        }
+        let name = pb
+            .file_name()
+            .map(|n| n.to_string_lossy().into_owned())
+            .filter(|s| !s.is_empty())
+            .unwrap_or_else(|| p.clone());
+        rows.push(PinnedFolder {
+            name: name.into(),
+            path: p.as_str().into(),
+            source: "local".into(),
+        });
+    }
+
+    if include_kde {
+        for pin in bookmarks::load_kde_pins() {
+            if seen.insert(pin.path.clone()) {
+                rows.push(PinnedFolder {
+                    name: pin.name.into(),
+                    path: pin.path.to_string_lossy().into_owned().into(),
+                    source: pin.source.into(),
+                });
             }
-        })
-        .collect();
+        }
+    }
+
+    if include_gnome {
+        for pin in bookmarks::load_gnome_pins() {
+            if seen.insert(pin.path.clone()) {
+                rows.push(PinnedFolder {
+                    name: pin.name.into(),
+                    path: pin.path.to_string_lossy().into_owned().into(),
+                    source: pin.source.into(),
+                });
+            }
+        }
+    }
+
     ModelRc::new(VecModel::from(rows))
+}
+
+fn sync_sidebar_pins(ui: &AppWindow, local_paths: &[String]) {
+    ui.set_pinned_folders(build_sidebar_pins(
+        local_paths,
+        ui.get_import_kde_pins(),
+        ui.get_import_gnome_pins(),
+    ));
+}
+
+fn refresh_trash_count(ui: &AppWindow) {
+    ui.set_trash_count(trash::list_trash().len() as i32);
 }
 
 fn save_from_ui(ui: &AppWindow) {
@@ -268,6 +313,7 @@ fn save_from_ui(ui: &AppWindow) {
     let pinned_model = ui.get_pinned_folders();
     let pinned_folders = (0..pinned_model.row_count())
         .filter_map(|i| pinned_model.row_data(i))
+        .filter(|p| p.source.as_str() == "local")
         .map(|p| p.path.to_string())
         .collect();
     let config = Config {
@@ -277,6 +323,9 @@ fn save_from_ui(ui: &AppWindow) {
         list_size,
         tabs_enabled: ui.get_tabs_enabled(),
         thumbnails_enabled: ui.get_thumbnails_enabled(),
+        sidebar_drives_enabled: ui.get_sidebar_drives_enabled(),
+        import_kde_pins: ui.get_import_kde_pins(),
+        import_gnome_pins: ui.get_import_gnome_pins(),
         custom: custom_from_ui(ui),
         pinned_folders,
     };
@@ -287,9 +336,100 @@ fn save_from_ui(ui: &AppWindow) {
 
 #[derive(Clone)]
 enum PendingConfirm {
-    PermanentDelete(PathBuf),
-    PermanentTrashDelete(trash::TrashItem),
+    PermanentDelete(Vec<PathBuf>),
+    PermanentTrashDelete(Vec<trash::TrashItem>),
     EmptyTrash,
+}
+
+fn entry_path(ui: &AppWindow, entry: &FileEntry) -> PathBuf {
+    if !entry.path.is_empty() {
+        PathBuf::from(entry.path.as_str())
+    } else {
+        PathBuf::from(ui.get_current_path().to_string()).join(entry.name.to_string())
+    }
+}
+
+fn sync_selected_count(ui: &AppWindow) -> i32 {
+    if ui.get_browse_state() == BrowseState::Home {
+        let count = if ui.get_selected_index() >= 0 { 1 } else { 0 };
+        ui.set_selected_count(count);
+        return count;
+    }
+    let files = ui.get_files();
+    let mut count = 0i32;
+    for i in 0..files.row_count() {
+        if let Some(row) = files.row_data(i) {
+            if row.selected {
+                count += 1;
+            }
+        }
+    }
+    if count == 0 && ui.get_selected_index() >= 0 {
+        count = 1;
+    }
+    ui.set_selected_count(count);
+    count
+}
+
+fn clear_all_selection(ui: &AppWindow) {
+    let files = ui.get_files();
+    if let Some(vec_model) = files.as_any().downcast_ref::<VecModel<FileEntry>>() {
+        for i in 0..vec_model.row_count() {
+            if let Some(mut row) = vec_model.row_data(i) {
+                if row.selected {
+                    row.selected = false;
+                    vec_model.set_row_data(i, row);
+                }
+            }
+        }
+    }
+    ui.set_selected_index(-1);
+    ui.set_selected_count(0);
+}
+
+fn select_single_item(ui: &AppWindow, target_idx: i32) {
+    let files = ui.get_files();
+    if let Some(vec_model) = files.as_any().downcast_ref::<VecModel<FileEntry>>() {
+        for i in 0..vec_model.row_count() {
+            if let Some(mut row) = vec_model.row_data(i) {
+                let want = i as i32 == target_idx;
+                if row.selected != want {
+                    row.selected = want;
+                    vec_model.set_row_data(i, row);
+                }
+            }
+        }
+    }
+    ui.set_selected_index(target_idx);
+    sync_selected_count(ui);
+}
+
+fn selected_indices(ui: &AppWindow) -> Vec<usize> {
+    let files = ui.get_files();
+    let mut out = Vec::new();
+    for i in 0..files.row_count() {
+        if let Some(row) = files.row_data(i) {
+            if row.selected {
+                out.push(i);
+            }
+        }
+    }
+    if out.is_empty() {
+        let sel = ui.get_selected_index();
+        if sel >= 0 && (sel as usize) < files.row_count() {
+            out.push(sel as usize);
+        }
+    }
+    out
+}
+
+fn selected_paths(ui: &AppWindow) -> Vec<PathBuf> {
+    let files = ui.get_files();
+    selected_indices(ui)
+        .into_iter()
+        .filter_map(|i| files.row_data(i))
+        .map(|entry| entry_path(ui, &entry))
+        .collect()
 }
 
 // ─── Clipboard state for cut/copy/paste ──────────────────────────────────────
@@ -496,6 +636,20 @@ fn get_disk_details(disk: &DiskInfo) -> FileDetails {
     }
 }
 
+fn current_display_thumb_px(ui: &AppWindow) -> u32 {
+    match ui.get_view_mode() {
+        ViewMode::ExtraLargeIcons
+        | ViewMode::LargeIcons
+        | ViewMode::MediumIcons
+        | ViewMode::SmallIcons => (ui.get_icon_size().round() as i32).clamp(24, 256) as u32,
+        ViewMode::Tiles => 64,
+        ViewMode::Content => ((ui.get_list_size() * 3.0).round() as i32).clamp(48, 144) as u32,
+        ViewMode::List | ViewMode::Details => {
+            (ui.get_list_size().round() as i32).clamp(24, 64) as u32
+        }
+    }
+}
+
 fn spawn_thumbnail_loader(
     ui: &AppWindow,
     entries: &[FileEntry],
@@ -505,11 +659,7 @@ fn spawn_thumbnail_loader(
     if !ui.get_thumbnails_enabled() {
         return;
     }
-    let size = if ui.get_icon_size() > 128.0 {
-        ThumbnailSize::Large
-    } else {
-        ThumbnailSize::Normal
-    };
+    let target_px = current_display_thumb_px(ui);
 
     let targets: Vec<(usize, PathBuf)> = entries
         .iter()
@@ -529,7 +679,7 @@ fn spawn_thumbnail_loader(
             if gen_clone.load(Ordering::SeqCst) != gen {
                 return;
             }
-            if let Some(thumb_path) = thumbnails::get_or_create_thumbnail(&path, size) {
+            if let Some((w, h, rgba)) = thumbnails::load_thumbnail_rgba_for_display(&path, target_px) {
                 if gen_clone.load(Ordering::SeqCst) != gen {
                     return;
                 }
@@ -539,9 +689,8 @@ fn spawn_thumbnail_loader(
                     if gen_inner.load(Ordering::SeqCst) != gen {
                         return;
                     }
-                    let Ok(img) = slint::Image::load_from_path(&thumb_path) else {
-                        return;
-                    };
+                    let buf = slint::SharedPixelBuffer::<slint::Rgba8Pixel>::clone_from_slice(&rgba, w, h);
+                    let img = slint::Image::from_rgba8(buf);
                     let files = ui.get_files();
                     if let Some(vec_model) = files.as_any().downcast_ref::<VecModel<FileEntry>>() {
                         if let Some(mut row) = vec_model.row_data(idx) {
@@ -581,6 +730,7 @@ fn apply_directory(
     sync_clipboard_markers(ui, clipboard);
     ui.set_browse_state(state);
     ui.set_selected_index(-1);
+    ui.set_selected_count(0);
     ui.set_current_path(path.to_string_lossy().as_ref().into());
     update_details_for_selection(ui, folder_calc_gen, icon_theme);
     update_nav_buttons(ui);
@@ -596,6 +746,7 @@ fn apply_home(
     ui.set_files(ModelRc::new(VecModel::from(vec![])));
     ui.set_browse_state(BrowseState::Home);
     ui.set_selected_index(-1);
+    ui.set_selected_count(0);
     ui.set_current_path(SharedString::from(""));
     update_details_for_selection(ui, folder_calc_gen, icon_theme);
     update_nav_buttons(ui);
@@ -656,16 +807,19 @@ fn apply_trash(
                 is_hidden: false,
                 is_cut: false,
                 is_copied: false,
+                selected: false,
                 icon,
             }
         })
         .collect();
     sort_entries(&mut entries, ui.get_sort_field(), ui.get_sort_order());
+    ui.set_trash_count(items.len() as i32);
     *trash_items.borrow_mut() = items;
 
     ui.set_files(ModelRc::new(VecModel::from(entries)));
     ui.set_browse_state(BrowseState::Trash);
     ui.set_selected_index(-1);
+    ui.set_selected_count(0);
     ui.set_current_path(SharedString::from(""));
     update_details_for_selection(ui, folder_calc_gen, icon_theme);
     update_nav_buttons(ui);
@@ -757,6 +911,7 @@ fn apply_recent(
             is_hidden: false,
             is_cut: false,
             is_copied: false,
+            selected: false,
             icon,
         });
         filtered.push(bm);
@@ -768,6 +923,7 @@ fn apply_recent(
     sync_clipboard_markers(ui, clipboard);
     ui.set_browse_state(BrowseState::Recent);
     ui.set_selected_index(-1);
+    ui.set_selected_count(0);
     ui.set_current_path(SharedString::from(""));
     update_details_for_selection(ui, folder_calc_gen, icon_theme);
     update_nav_buttons(ui);
@@ -1009,7 +1165,11 @@ fn main() -> Result<(), slint::PlatformError> {
     ui.set_list_size(saved.list_size.clamp(12, 48) as f32);
     ui.set_tabs_enabled(saved.tabs_enabled);
     ui.set_thumbnails_enabled(saved.thumbnails_enabled);
-    ui.set_pinned_folders(pinned_models_from_paths(&saved.pinned_folders));
+    ui.set_sidebar_drives_enabled(saved.sidebar_drives_enabled);
+    ui.set_import_kde_pins(saved.import_kde_pins);
+    ui.set_import_gnome_pins(saved.import_gnome_pins);
+    sync_sidebar_pins(&ui, &saved.pinned_folders);
+    refresh_trash_count(&ui);
 
     // ── CLI Argument & Initial Navigation Target ─────────────────────────────
     let cli_arg = env::args().nth(1);
@@ -1052,7 +1212,7 @@ fn main() -> Result<(), slint::PlatformError> {
     );
     tab_mgr.borrow().sync_ui(&ui);
 
-    // ── selection-changed ────────────────────────────────────────────────────
+    // ── selection-changed & multi-selection ──────────────────────────────────
     let ui_weak = ui.as_weak();
     let folder_calc_gen_clone = folder_calc_gen.clone();
     let icon_theme_clone = icon_theme.clone();
@@ -1060,6 +1220,150 @@ fn main() -> Result<(), slint::PlatformError> {
     ui.on_selection_changed(move |sel| {
         let Some(ui) = ui_weak.upgrade() else { return };
         tab_clone.borrow_mut().current_mut().selected_index = sel;
+        sync_selected_count(&ui);
+        update_details_for_selection(&ui, &folder_calc_gen_clone, &icon_theme_clone);
+    });
+
+    let selection_anchor: Rc<RefCell<Option<usize>>> = Rc::new(RefCell::new(None));
+
+    let ui_weak = ui.as_weak();
+    let anchor_clone = selection_anchor.clone();
+    let folder_calc_gen_clone = folder_calc_gen.clone();
+    let icon_theme_clone = icon_theme.clone();
+    ui.on_item_clicked(move |idx, ctrl, shift| {
+        let Some(ui) = ui_weak.upgrade() else { return };
+        if idx < 0 {
+            return;
+        }
+        let idx_u = idx as usize;
+        let files = ui.get_files();
+        let Some(vec_model) = files.as_any().downcast_ref::<VecModel<FileEntry>>() else {
+            return;
+        };
+        let count = vec_model.row_count();
+        if idx_u >= count {
+            return;
+        }
+
+        if shift {
+            let anchor = anchor_clone
+                .borrow()
+                .unwrap_or_else(|| ui.get_selected_index().max(0) as usize)
+                .min(count.saturating_sub(1));
+            let lo = anchor.min(idx_u);
+            let hi = anchor.max(idx_u);
+            for i in 0..count {
+                if let Some(mut row) = vec_model.row_data(i) {
+                    let want = i >= lo && i <= hi;
+                    if row.selected != want {
+                        row.selected = want;
+                        vec_model.set_row_data(i, row);
+                    }
+                }
+            }
+            ui.set_selected_index(idx);
+        } else if ctrl {
+            // Preserve a previously selected single item if its row flag wasn't set yet.
+            let prev = ui.get_selected_index();
+            if prev >= 0 && (prev as usize) < count {
+                if let Some(mut prev_row) = vec_model.row_data(prev as usize) {
+                    if !prev_row.selected {
+                        let any_sel = (0..count).any(|i| vec_model.row_data(i).is_some_and(|r| r.selected));
+                        if !any_sel {
+                            prev_row.selected = true;
+                            vec_model.set_row_data(prev as usize, prev_row);
+                        }
+                    }
+                }
+            }
+            if let Some(mut row) = vec_model.row_data(idx_u) {
+                row.selected = !row.selected;
+                let now_sel = row.selected;
+                vec_model.set_row_data(idx_u, row);
+                if now_sel {
+                    ui.set_selected_index(idx);
+                    *anchor_clone.borrow_mut() = Some(idx_u);
+                } else {
+                    let fallback = (0..count)
+                        .find(|&i| vec_model.row_data(i).is_some_and(|r| r.selected))
+                        .map(|i| i as i32)
+                        .unwrap_or(-1);
+                    ui.set_selected_index(fallback);
+                }
+            }
+        } else {
+            select_single_item(&ui, idx);
+            *anchor_clone.borrow_mut() = Some(idx_u);
+        }
+
+        sync_selected_count(&ui);
+        update_details_for_selection(&ui, &folder_calc_gen_clone, &icon_theme_clone);
+    });
+
+    let ui_weak = ui.as_weak();
+    let anchor_clone = selection_anchor.clone();
+    let folder_calc_gen_clone = folder_calc_gen.clone();
+    let icon_theme_clone = icon_theme.clone();
+    ui.on_item_right_clicked(move |idx| {
+        let Some(ui) = ui_weak.upgrade() else { return };
+        if idx < 0 {
+            return;
+        }
+        let idx_u = idx as usize;
+        let already_selected = ui
+            .get_files()
+            .row_data(idx_u)
+            .is_some_and(|r| r.selected);
+        if already_selected {
+            ui.set_selected_index(idx);
+            sync_selected_count(&ui);
+            update_details_for_selection(&ui, &folder_calc_gen_clone, &icon_theme_clone);
+        } else {
+            select_single_item(&ui, idx);
+            *anchor_clone.borrow_mut() = Some(idx_u);
+        }
+    });
+
+    let ui_weak = ui.as_weak();
+    let folder_calc_gen_clone = folder_calc_gen.clone();
+    let icon_theme_clone = icon_theme.clone();
+    ui.on_select_all(move || {
+        let Some(ui) = ui_weak.upgrade() else { return };
+        let state = ui.get_browse_state();
+        if state != BrowseState::Directory && state != BrowseState::Trash && state != BrowseState::Recent {
+            return;
+        }
+        let files = ui.get_files();
+        let Some(vec_model) = files.as_any().downcast_ref::<VecModel<FileEntry>>() else {
+            return;
+        };
+        let count = vec_model.row_count();
+        if count == 0 {
+            return;
+        }
+        for i in 0..count {
+            if let Some(mut row) = vec_model.row_data(i) {
+                if !row.selected {
+                    row.selected = true;
+                    vec_model.set_row_data(i, row);
+                }
+            }
+        }
+        if ui.get_selected_index() < 0 {
+            ui.set_selected_index(0);
+        }
+        sync_selected_count(&ui);
+        update_details_for_selection(&ui, &folder_calc_gen_clone, &icon_theme_clone);
+    });
+
+    let ui_weak = ui.as_weak();
+    let anchor_clone = selection_anchor.clone();
+    let folder_calc_gen_clone = folder_calc_gen.clone();
+    let icon_theme_clone = icon_theme.clone();
+    ui.on_clear_selection(move || {
+        let Some(ui) = ui_weak.upgrade() else { return };
+        *anchor_clone.borrow_mut() = None;
+        clear_all_selection(&ui);
         update_details_for_selection(&ui, &folder_calc_gen_clone, &icon_theme_clone);
     });
 
@@ -1410,7 +1714,7 @@ fn main() -> Result<(), slint::PlatformError> {
                 } else {
                     matches[0]
                 };
-                ui.set_selected_index(next_index);
+                select_single_item(&ui, next_index);
                 update_details_for_selection(&ui, &folder_calc_gen_clone, &icon_theme_clone);
             }
             _ => {}
@@ -1437,7 +1741,12 @@ fn main() -> Result<(), slint::PlatformError> {
         } else {
             (current + delta).clamp(0, count - 1)
         };
-        ui.set_selected_index(next);
+        if ui.get_browse_state() == BrowseState::Home {
+            ui.set_selected_index(next);
+            sync_selected_count(&ui);
+        } else {
+            select_single_item(&ui, next);
+        }
         update_details_for_selection(&ui, &folder_calc_gen_clone, &icon_theme_clone);
     });
 
@@ -1550,23 +1859,17 @@ fn main() -> Result<(), slint::PlatformError> {
 
     // ── View Mode / icon size changed ─────────────────────────────────────────
     let ui_weak = ui.as_weak();
+    let thumb_gen_clone = thumb_gen.clone();
+    let prev_thumb_px = Rc::new(RefCell::new(current_display_thumb_px(&ui)));
     ui.on_view_mode_changed(move |_mode| {
         // The UI property already holds the new value. Setting it again here
         // would re-fire `changed view-mode` and spin forever.
         let Some(ui) = ui_weak.upgrade() else { return };
         save_from_ui(&ui);
-    });
-
-    let ui_weak = ui.as_weak();
-    let thumb_gen_clone = thumb_gen.clone();
-    let prev_large_thumb = Rc::new(RefCell::new(ui.get_icon_size() > 128.0));
-    ui.on_icon_size_changed(move || {
-        let Some(ui) = ui_weak.upgrade() else { return };
-        save_from_ui(&ui);
-        let is_large = ui.get_icon_size() > 128.0;
-        let mut prev = prev_large_thumb.borrow_mut();
-        if *prev != is_large {
-            *prev = is_large;
+        let target_px = current_display_thumb_px(&ui);
+        let mut prev = prev_thumb_px.borrow_mut();
+        if *prev != target_px {
+            *prev = target_px;
             let state = ui.get_browse_state();
             if state == BrowseState::Directory || state == BrowseState::Recent {
                 let files_rc = ui.get_files();
@@ -1579,9 +1882,45 @@ fn main() -> Result<(), slint::PlatformError> {
     });
 
     let ui_weak = ui.as_weak();
+    let thumb_gen_clone = thumb_gen.clone();
+    let prev_thumb_px = Rc::new(RefCell::new(current_display_thumb_px(&ui)));
+    ui.on_icon_size_changed(move || {
+        let Some(ui) = ui_weak.upgrade() else { return };
+        save_from_ui(&ui);
+        let target_px = current_display_thumb_px(&ui);
+        let mut prev = prev_thumb_px.borrow_mut();
+        if prev.abs_diff(target_px) >= 6 {
+            *prev = target_px;
+            let state = ui.get_browse_state();
+            if state == BrowseState::Directory || state == BrowseState::Recent {
+                let files_rc = ui.get_files();
+                let entries: Vec<FileEntry> = (0..files_rc.row_count())
+                    .filter_map(|i| files_rc.row_data(i))
+                    .collect();
+                spawn_thumbnail_loader(&ui, &entries, &thumb_gen_clone);
+            }
+        }
+    });
+
+    let ui_weak = ui.as_weak();
+    let thumb_gen_clone = thumb_gen.clone();
+    let prev_list_thumb_px = Rc::new(RefCell::new(current_display_thumb_px(&ui)));
     ui.on_list_size_changed(move || {
         let Some(ui) = ui_weak.upgrade() else { return };
         save_from_ui(&ui);
+        let target_px = current_display_thumb_px(&ui);
+        let mut prev = prev_list_thumb_px.borrow_mut();
+        if prev.abs_diff(target_px) >= 4 {
+            *prev = target_px;
+            let state = ui.get_browse_state();
+            if state == BrowseState::Directory || state == BrowseState::Recent {
+                let files_rc = ui.get_files();
+                let entries: Vec<FileEntry> = (0..files_rc.row_count())
+                    .filter_map(|i| files_rc.row_data(i))
+                    .collect();
+                spawn_thumbnail_loader(&ui, &entries, &thumb_gen_clone);
+            }
+        }
     });
 
     // ── Open files / "Open with" chooser ──────────────────────────────────────
@@ -1753,10 +2092,9 @@ fn main() -> Result<(), slint::PlatformError> {
         );
     });
 
-    // ── Delete (Trash in Directory, delete permanently in Trash, remove in Recent)
+    // ── Delete (Trash in Directory, Full Delete in Trash, Remove in Recent)
     let ui_weak = ui.as_weak();
     let show_hidden_clone = show_hidden.clone();
-    let trash_clone = trash_items.clone();
     let recent_clone = recent_items.clone();
     let clip_clone = clipboard.clone();
     let folder_calc_gen_clone = folder_calc_gen.clone();
@@ -1764,23 +2102,23 @@ fn main() -> Result<(), slint::PlatformError> {
     let icon_theme_clone = icon_theme.clone();
     ui.on_delete(move || {
         let Some(ui) = ui_weak.upgrade() else { return };
-        let sel = ui.get_selected_index();
-        if sel < 0 {
+        let indices = selected_indices(&ui);
+        if indices.is_empty() {
             return;
         }
         let files = ui.get_files();
-        let Some(entry) = files.row_data(sel as usize) else { return };
         match ui.get_browse_state() {
             BrowseState::Directory => {
                 let current_str = ui.get_current_path().to_string();
-                let path = if !entry.path.is_empty() {
-                    PathBuf::from(entry.path.as_str())
-                } else {
-                    PathBuf::from(&current_str).join(entry.name.to_string())
-                };
-                if let Err(err) = trash::move_to_trash(&path) {
-                    eprintln!("folder-lab: {err}");
+                for idx in indices {
+                    if let Some(entry) = files.row_data(idx) {
+                        let path = entry_path(&ui, &entry);
+                        if let Err(err) = trash::move_to_trash(&path) {
+                            eprintln!("folder-lab: {err}");
+                        }
+                    }
                 }
+                refresh_trash_count(&ui);
                 apply_directory(
                     &ui,
                     &PathBuf::from(&current_str),
@@ -1792,23 +2130,17 @@ fn main() -> Result<(), slint::PlatformError> {
                 );
             }
             BrowseState::Trash => {
-                let target = PathBuf::from(entry.path.as_str());
-                let found = trash_clone
-                    .borrow()
-                    .iter()
-                    .find(|t| t.trashed_file_path == target)
-                    .cloned();
-                if let Some(item) = found {
-                    if let Err(err) = trash::delete_permanently(&item) {
-                        eprintln!("folder-lab: {err}");
-                    }
-                }
-                apply_trash(&ui, &trash_clone, &folder_calc_gen_clone, &thumb_gen_clone, &icon_theme_clone);
+                // Inside Trash, deleting an item always means Full Delete (with confirmation).
+                ui.invoke_permanent_delete();
             }
             BrowseState::Recent => {
-                if !entry.path.is_empty() {
-                    if let Err(err) = recent::remove_recent_file(entry.path.as_str()) {
-                        eprintln!("folder-lab: {err}");
+                for idx in indices {
+                    if let Some(entry) = files.row_data(idx) {
+                        if !entry.path.is_empty() {
+                            if let Err(err) = recent::remove_recent_file(entry.path.as_str()) {
+                                eprintln!("folder-lab: {err}");
+                            }
+                        }
                     }
                 }
                 apply_recent(
@@ -1824,55 +2156,68 @@ fn main() -> Result<(), slint::PlatformError> {
         }
     });
 
-    // ── Permanent Delete (Shift+Delete or Trash "Delete permanently", with confirmation)
+    // ── Permanent Delete (Shift+Delete or Trash "Full delete", with confirmation)
     let ui_weak = ui.as_weak();
     let trash_clone = trash_items.clone();
     let confirm_clone = pending_confirm.clone();
     ui.on_permanent_delete(move || {
         let Some(ui) = ui_weak.upgrade() else { return };
-        let sel = ui.get_selected_index();
-        if sel < 0 {
+        let indices = selected_indices(&ui);
+        if indices.is_empty() {
             return;
         }
-        let Some(entry) = ui.get_files().row_data(sel as usize) else { return };
+        let files = ui.get_files();
         match ui.get_browse_state() {
             BrowseState::Directory => {
-                let current_str = ui.get_current_path().to_string();
-                let path = if !entry.path.is_empty() {
-                    PathBuf::from(entry.path.as_str())
+                let paths: Vec<PathBuf> = indices
+                    .iter()
+                    .filter_map(|&idx| files.row_data(idx))
+                    .map(|entry| entry_path(&ui, &entry))
+                    .collect();
+                if paths.is_empty() {
+                    return;
+                }
+                let msg = if paths.len() == 1 {
+                    let name = files.row_data(indices[0]).map(|e| e.name.to_string()).unwrap_or_default();
+                    format!("Permanently delete \"{name}\"? This cannot be undone.")
                 } else {
-                    PathBuf::from(&current_str).join(entry.name.to_string())
+                    format!("Permanently delete {} selected items? This cannot be undone.", paths.len())
                 };
-                *confirm_clone.borrow_mut() = Some(PendingConfirm::PermanentDelete(path));
-                ui.set_confirm_title("Delete permanently".into());
-                ui.set_confirm_message(
-                    format!("Permanently delete \"{}\"? This cannot be undone.", entry.name).into(),
-                );
-                ui.set_confirm_button_label("Delete".into());
+                *confirm_clone.borrow_mut() = Some(PendingConfirm::PermanentDelete(paths));
+                ui.set_confirm_title("Full delete".into());
+                ui.set_confirm_message(msg.into());
+                ui.set_confirm_button_label("Full delete".into());
                 ui.set_confirm_visible(true);
             }
             BrowseState::Trash => {
-                let target = PathBuf::from(entry.path.as_str());
-                let found = trash_clone
-                    .borrow()
+                let trash_list = trash_clone.borrow();
+                let found: Vec<trash::TrashItem> = indices
                     .iter()
-                    .find(|t| t.trashed_file_path == target)
-                    .cloned();
-                if let Some(item) = found {
-                    *confirm_clone.borrow_mut() = Some(PendingConfirm::PermanentTrashDelete(item));
-                    ui.set_confirm_title("Delete permanently".into());
-                    ui.set_confirm_message(
-                        format!("Permanently delete \"{}\" from Trash?", entry.name).into(),
-                    );
-                    ui.set_confirm_button_label("Delete".into());
-                    ui.set_confirm_visible(true);
+                    .filter_map(|&idx| files.row_data(idx))
+                    .filter_map(|entry| {
+                        let target = PathBuf::from(entry.path.as_str());
+                        trash_list.iter().find(|t| t.trashed_file_path == target).cloned()
+                    })
+                    .collect();
+                if found.is_empty() {
+                    return;
                 }
+                let msg = if found.len() == 1 {
+                    format!("Permanently delete \"{}\" from Trash? This cannot be undone.", found[0].display_name)
+                } else {
+                    format!("Permanently delete {} selected items from Trash? This cannot be undone.", found.len())
+                };
+                *confirm_clone.borrow_mut() = Some(PendingConfirm::PermanentTrashDelete(found));
+                ui.set_confirm_title("Full delete".into());
+                ui.set_confirm_message(msg.into());
+                ui.set_confirm_button_label("Full delete".into());
+                ui.set_confirm_visible(true);
             }
             _ => {}
         }
     });
 
-    // ── Trash actions (Restore / Empty Trash with confirmation) ───────────────
+    // ── Trash actions (Undelete / Empty Trash with confirmation) ───────────────
     let ui_weak = ui.as_weak();
     let trash_clone = trash_items.clone();
     let folder_calc_gen_clone = folder_calc_gen.clone();
@@ -1883,18 +2228,23 @@ fn main() -> Result<(), slint::PlatformError> {
         if ui.get_browse_state() != BrowseState::Trash {
             return;
         }
-        let sel = ui.get_selected_index();
-        if sel < 0 {
+        let indices = selected_indices(&ui);
+        if indices.is_empty() {
             return;
         }
-        let Some(entry) = ui.get_files().row_data(sel as usize) else { return };
-        let target = PathBuf::from(entry.path.as_str());
-        let found = trash_clone
-            .borrow()
-            .iter()
-            .find(|t| t.trashed_file_path == target)
-            .cloned();
-        if let Some(item) = found {
+        let files = ui.get_files();
+        let trash_list = trash_clone.borrow();
+        let to_restore: Vec<trash::TrashItem> = indices
+            .into_iter()
+            .filter_map(|idx| files.row_data(idx))
+            .filter_map(|entry| {
+                let target = PathBuf::from(entry.path.as_str());
+                trash_list.iter().find(|t| t.trashed_file_path == target).cloned()
+            })
+            .collect();
+        drop(trash_list);
+
+        for item in to_restore {
             if let Err(err) = trash::restore_item(&item) {
                 eprintln!("folder-lab: {err}");
             }
@@ -1930,9 +2280,11 @@ fn main() -> Result<(), slint::PlatformError> {
         let Some(ui) = ui_weak.upgrade() else { return };
         let Some(action) = confirm_clone.borrow_mut().take() else { return };
         match action {
-            PendingConfirm::PermanentDelete(path) => {
-                if let Err(err) = remove_entry(&path) {
-                    eprintln!("folder-lab: could not delete {}: {err}", path.display());
+            PendingConfirm::PermanentDelete(paths) => {
+                for path in paths {
+                    if let Err(err) = remove_entry(&path) {
+                        eprintln!("folder-lab: could not delete {}: {err}", path.display());
+                    }
                 }
                 let current_str = ui.get_current_path().to_string();
                 if !current_str.is_empty() {
@@ -1947,9 +2299,11 @@ fn main() -> Result<(), slint::PlatformError> {
                     );
                 }
             }
-            PendingConfirm::PermanentTrashDelete(item) => {
-                if let Err(err) = trash::delete_permanently(&item) {
-                    eprintln!("folder-lab: {err}");
+            PendingConfirm::PermanentTrashDelete(items) => {
+                for item in items {
+                    if let Err(err) = trash::delete_permanently(&item) {
+                        eprintln!("folder-lab: {err}");
+                    }
                 }
                 apply_trash(&ui, &trash_clone, &folder_calc_gen_clone, &thumb_gen_clone, &icon_theme_clone);
             }
@@ -2022,22 +2376,15 @@ fn main() -> Result<(), slint::PlatformError> {
         if state != BrowseState::Directory && state != BrowseState::Recent {
             return;
         }
-        let sel = ui.get_selected_index();
-        if sel < 0 {
+        let paths = selected_paths(&ui);
+        if paths.is_empty() {
             return;
         }
-        if let Some(entry) = ui.get_files().row_data(sel as usize) {
-            let path = if !entry.path.is_empty() {
-                PathBuf::from(entry.path.as_str())
-            } else {
-                PathBuf::from(ui.get_current_path().to_string()).join(entry.name.to_string())
-            };
-            let mut clip = clip_clone.borrow_mut();
-            clip.paths = vec![path];
-            clip.is_cut = false;
-            sync_clipboard_markers(&ui, &clip);
-            ui.set_can_paste(true);
-        }
+        let mut clip = clip_clone.borrow_mut();
+        clip.paths = paths;
+        clip.is_cut = false;
+        sync_clipboard_markers(&ui, &clip);
+        ui.set_can_paste(true);
     });
 
     let ui_weak = ui.as_weak();
@@ -2047,22 +2394,15 @@ fn main() -> Result<(), slint::PlatformError> {
         if ui.get_browse_state() != BrowseState::Directory {
             return;
         }
-        let sel = ui.get_selected_index();
-        if sel < 0 {
+        let paths = selected_paths(&ui);
+        if paths.is_empty() {
             return;
         }
-        if let Some(entry) = ui.get_files().row_data(sel as usize) {
-            let path = if !entry.path.is_empty() {
-                PathBuf::from(entry.path.as_str())
-            } else {
-                PathBuf::from(ui.get_current_path().to_string()).join(entry.name.to_string())
-            };
-            let mut clip = clip_clone.borrow_mut();
-            clip.paths = vec![path];
-            clip.is_cut = true;
-            sync_clipboard_markers(&ui, &clip);
-            ui.set_can_paste(true);
-        }
+        let mut clip = clip_clone.borrow_mut();
+        clip.paths = paths;
+        clip.is_cut = true;
+        sync_clipboard_markers(&ui, &clip);
+        ui.set_can_paste(true);
     });
 
     let ui_weak = ui.as_weak();
@@ -2127,19 +2467,31 @@ fn main() -> Result<(), slint::PlatformError> {
         );
         drop(clip);
 
-        // Select the pasted item automatically so it is highlighted and scrolled into view.
-        if let Some(target_dest) = pasted_dests.first() {
-            let target_name = target_dest.file_name().map(|n| n.to_string_lossy().into_owned());
+        // Select all pasted items automatically so they are highlighted.
+        if !pasted_dests.is_empty() {
             let files = ui.get_files();
-            for i in 0..files.row_count() {
-                if let Some(entry) = files.row_data(i) {
-                    let matches_path = Path::new(entry.path.as_str()) == target_dest.as_path();
-                    let matches_name = target_name.as_deref() == Some(entry.name.as_str());
-                    if matches_path || matches_name {
-                        ui.set_selected_index(i as i32);
-                        update_details_for_selection(&ui, &folder_calc_gen_clone, &icon_theme_clone);
-                        break;
+            if let Some(vec_model) = files.as_any().downcast_ref::<VecModel<FileEntry>>() {
+                let mut first_idx = -1i32;
+                for i in 0..vec_model.row_count() {
+                    if let Some(mut row) = vec_model.row_data(i) {
+                        let matched = pasted_dests.iter().any(|dest| {
+                            Path::new(row.path.as_str()) == dest.as_path()
+                                || dest.file_name().map(|n| n.to_string_lossy()).as_deref()
+                                    == Some(row.name.as_str())
+                        });
+                        if matched {
+                            row.selected = true;
+                            vec_model.set_row_data(i, row);
+                            if first_idx < 0 {
+                                first_idx = i as i32;
+                            }
+                        }
                     }
+                }
+                if first_idx >= 0 {
+                    ui.set_selected_index(first_idx);
+                    sync_selected_count(&ui);
+                    update_details_for_selection(&ui, &folder_calc_gen_clone, &icon_theme_clone);
                 }
             }
         }
@@ -2259,7 +2611,7 @@ fn main() -> Result<(), slint::PlatformError> {
         let mut pins = pinned_clone.borrow_mut();
         if !pins.iter().any(|p| p == &path_str) {
             pins.push(path_str);
-            ui.set_pinned_folders(pinned_models_from_paths(&pins));
+            sync_sidebar_pins(&ui, &pins);
             drop(pins);
             save_from_ui(&ui);
         }
@@ -2274,7 +2626,7 @@ fn main() -> Result<(), slint::PlatformError> {
         let before = pins.len();
         pins.retain(|p| p != &path_str);
         if pins.len() != before {
-            ui.set_pinned_folders(pinned_models_from_paths(&pins));
+            sync_sidebar_pins(&ui, &pins);
             drop(pins);
             save_from_ui(&ui);
         }
@@ -2639,6 +2991,31 @@ fn main() -> Result<(), slint::PlatformError> {
     });
 
     let ui_weak = ui.as_weak();
+    ui.on_sidebar_drives_toggled(move |enabled| {
+        let Some(ui) = ui_weak.upgrade() else { return };
+        ui.set_sidebar_drives_enabled(enabled);
+        save_from_ui(&ui);
+    });
+
+    let ui_weak = ui.as_weak();
+    let pinned_clone = pinned_paths.clone();
+    ui.on_import_kde_pins_toggled(move |enabled| {
+        let Some(ui) = ui_weak.upgrade() else { return };
+        ui.set_import_kde_pins(enabled);
+        sync_sidebar_pins(&ui, &pinned_clone.borrow());
+        save_from_ui(&ui);
+    });
+
+    let ui_weak = ui.as_weak();
+    let pinned_clone = pinned_paths.clone();
+    ui.on_import_gnome_pins_toggled(move |enabled| {
+        let Some(ui) = ui_weak.upgrade() else { return };
+        ui.set_import_gnome_pins(enabled);
+        sync_sidebar_pins(&ui, &pinned_clone.borrow());
+        save_from_ui(&ui);
+    });
+
+    let ui_weak = ui.as_weak();
     let tab_clone = tab_mgr.clone();
     let show_hidden_clone = show_hidden.clone();
     let trash_clone = trash_items.clone();
@@ -2690,6 +3067,31 @@ fn main() -> Result<(), slint::PlatformError> {
             &icon_theme_clone,
             &clip_clone.borrow(),
         );
+    });
+
+    let ui_weak = ui.as_weak();
+    ui.on_sidebar_drives_toggled(move |enabled| {
+        let Some(ui) = ui_weak.upgrade() else { return };
+        ui.set_sidebar_drives_enabled(enabled);
+        save_from_ui(&ui);
+    });
+
+    let ui_weak = ui.as_weak();
+    let pinned_clone = pinned_paths.clone();
+    ui.on_import_kde_pins_toggled(move |enabled| {
+        let Some(ui) = ui_weak.upgrade() else { return };
+        ui.set_import_kde_pins(enabled);
+        sync_sidebar_pins(&ui, &pinned_clone.borrow());
+        save_from_ui(&ui);
+    });
+
+    let ui_weak = ui.as_weak();
+    let pinned_clone = pinned_paths.clone();
+    ui.on_import_gnome_pins_toggled(move |enabled| {
+        let Some(ui) = ui_weak.upgrade() else { return };
+        ui.set_import_gnome_pins(enabled);
+        sync_sidebar_pins(&ui, &pinned_clone.borrow());
+        save_from_ui(&ui);
     });
 
     let ui_weak = ui.as_weak();
@@ -2872,6 +3274,31 @@ fn main() -> Result<(), slint::PlatformError> {
             &icon_theme_clone,
             &clip_clone.borrow(),
         );
+    });
+
+    let ui_weak = ui.as_weak();
+    ui.on_sidebar_drives_toggled(move |enabled| {
+        let Some(ui) = ui_weak.upgrade() else { return };
+        ui.set_sidebar_drives_enabled(enabled);
+        save_from_ui(&ui);
+    });
+
+    let ui_weak = ui.as_weak();
+    let pinned_clone = pinned_paths.clone();
+    ui.on_import_kde_pins_toggled(move |enabled| {
+        let Some(ui) = ui_weak.upgrade() else { return };
+        ui.set_import_kde_pins(enabled);
+        sync_sidebar_pins(&ui, &pinned_clone.borrow());
+        save_from_ui(&ui);
+    });
+
+    let ui_weak = ui.as_weak();
+    let pinned_clone = pinned_paths.clone();
+    ui.on_import_gnome_pins_toggled(move |enabled| {
+        let Some(ui) = ui_weak.upgrade() else { return };
+        ui.set_import_gnome_pins(enabled);
+        sync_sidebar_pins(&ui, &pinned_clone.borrow());
+        save_from_ui(&ui);
     });
 
     // ── Theme Selection ───────────────────────────────────────────────────────
