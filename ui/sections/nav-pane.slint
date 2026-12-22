@@ -1,7 +1,8 @@
 import { Theme } from "../theme.slint";
 import { Glyph } from "../components/glyph.slint";
+import { ScrollArea } from "../components/scroll-area.slint";
 import { SidebarItem } from "../components/sidebar-item.slint";
-import { BrowseState, PinnedFolder } from "../types.slint";
+import { BrowseState, DiskInfo, PinnedFolder } from "../types.slint";
 
 export component NavPane inherits Rectangle {
     width: 200px;
@@ -10,6 +11,9 @@ export component NavPane inherits Rectangle {
     in property <string> current-path: "";
     in property <BrowseState> browse-state: BrowseState.Home;
     in property <[PinnedFolder]> pinned-folders: [];
+    in property <[DiskInfo]> disks: [];
+    in property <bool> show-drives: true;
+    in property <int> trash-count: 0;
 
     callback navigate-to(string);
     callback navigate-special(string);
@@ -18,175 +22,269 @@ export component NavPane inherits Rectangle {
     callback navigate-trash();
     callback unpin-folder(string);
 
-    VerticalLayout {
-        padding-top: 6px;
-        padding-bottom: 6px;
-        spacing: 0;
+    private property <length> content-h: 12px
+        + 90px  // Home, Gallery, Recent
+        + 9px   // separator
+        + 180px // Desktop..Videos
+        + (root.pinned-folders.length > 0 ? 9px + root.pinned-folders.length * 30px : 0px)
+        + (root.show-drives && root.disks.length > 0 ? 9px + root.disks.length * 30px : 0px)
+        + 9px   // separator
+        + 90px; // This PC, Trash, Network
 
-        SidebarItem {
-            icon: @image-url("../icons/home.svg");
-            label: "Home";
-            clicked => { root.navigate-special("home"); }
-        }
+    ScrollArea {
+        width: 100%;
+        height: 100%;
+        content-width: root.width;
+        content-height: root.content-h;
 
-        SidebarItem {
-            icon: @image-url("../icons/gallery.svg");
-            label: "Gallery";
-            clicked => { root.navigate-special("pictures"); }
-        }
+        VerticalLayout {
+            width: root.width;
+            padding-top: 6px;
+            padding-bottom: 6px;
+            spacing: 0;
 
-        SidebarItem {
-            icon: @image-url("../icons/recent.svg");
-            label: "Recent";
-            selected: root.browse-state == BrowseState.Recent;
-            clicked => { root.navigate-recent(); }
-        }
+            SidebarItem {
+                icon: @image-url("../icons/home.svg");
+                label: "Home";
+                clicked => { root.navigate-special("home"); }
+            }
 
-        Rectangle {
-            height: 9px;
+            SidebarItem {
+                icon: @image-url("../icons/gallery.svg");
+                label: "Gallery";
+                clicked => { root.navigate-special("pictures"); }
+            }
+
+            SidebarItem {
+                icon: @image-url("../icons/recent.svg");
+                label: "Recent";
+                selected: root.browse-state == BrowseState.Recent;
+                clicked => { root.navigate-recent(); }
+            }
 
             Rectangle {
-                y: 4px;
-                height: 1px;
-                background: Theme.separator;
-            }
-        }
-
-        SidebarItem {
-            icon: @image-url("../icons/folder-desktop.svg");
-            label: "Desktop";
-            expandable: true;
-            clicked => { root.navigate-special("desktop"); }
-        }
-
-        SidebarItem {
-            icon: @image-url("../icons/folder-downloads.svg");
-            label: "Downloads";
-            expandable: true;
-            clicked => { root.navigate-special("downloads"); }
-        }
-
-        SidebarItem {
-            icon: @image-url("../icons/folder-documents.svg");
-            label: "Documents";
-            expandable: true;
-            clicked => { root.navigate-special("documents"); }
-        }
-
-        SidebarItem {
-            icon: @image-url("../icons/folder-pictures.svg");
-            label: "Pictures";
-            expandable: true;
-            clicked => { root.navigate-special("pictures"); }
-        }
-
-        SidebarItem {
-            icon: @image-url("../icons/folder-music.svg");
-            label: "Music";
-            expandable: true;
-            clicked => { root.navigate-special("music"); }
-        }
-
-        SidebarItem {
-            icon: @image-url("../icons/folder-videos.svg");
-            label: "Videos";
-            expandable: true;
-            clicked => { root.navigate-special("videos"); }
-        }
-
-        for pin in root.pinned-folders : Rectangle {
-            height: 30px;
-            background: (root.browse-state == BrowseState.Directory && root.current-path == pin.path)
-                ? Theme.selected
-                : (pin-touch.has-hover ? Theme.hover-soft : transparent);
-
-            if root.browse-state == BrowseState.Directory && root.current-path == pin.path : Rectangle {
-                x: 0;
-                y: 0;
-                width: 3px;
-                height: 100%;
-                background: Theme.accent;
-            }
-
-            pin-touch := TouchArea {
-                mouse-cursor: MouseCursor.pointer;
-                clicked => { root.navigate-to(pin.path); }
-            }
-
-            HorizontalLayout {
-                padding-left: 14px;
-                padding-right: 8px;
-                spacing: 10px;
-
-                Glyph {
-                    source: @image-url("../icons/folder.svg");
-                    icon-size: 16px;
-                }
-
-                Text {
-                    text: pin.name;
-                    font-size: 12px;
-                    color: Theme.text;
-                    vertical-alignment: center;
-                    horizontal-stretch: 1;
-                    overflow: elide;
-                }
+                height: 9px;
 
                 Rectangle {
-                    width: 18px;
-                    height: 18px;
-                    y: 6px;
-                    border-radius: 3px;
-                    background: unpin-touch.has-hover ? Theme.hover : transparent;
-                    visible: pin-touch.has-hover || unpin-touch.has-hover;
+                    y: 4px;
+                    height: 1px;
+                    background: Theme.separator;
+                }
+            }
+
+            SidebarItem {
+                icon: @image-url("../icons/folder-desktop.svg");
+                label: "Desktop";
+                expandable: true;
+                clicked => { root.navigate-special("desktop"); }
+            }
+
+            SidebarItem {
+                icon: @image-url("../icons/folder-downloads.svg");
+                label: "Downloads";
+                expandable: true;
+                clicked => { root.navigate-special("downloads"); }
+            }
+
+            SidebarItem {
+                icon: @image-url("../icons/folder-documents.svg");
+                label: "Documents";
+                expandable: true;
+                clicked => { root.navigate-special("documents"); }
+            }
+
+            SidebarItem {
+                icon: @image-url("../icons/folder-pictures.svg");
+                label: "Pictures";
+                expandable: true;
+                clicked => { root.navigate-special("pictures"); }
+            }
+
+            SidebarItem {
+                icon: @image-url("../icons/folder-music.svg");
+                label: "Music";
+                expandable: true;
+                clicked => { root.navigate-special("music"); }
+            }
+
+            SidebarItem {
+                icon: @image-url("../icons/folder-videos.svg");
+                label: "Videos";
+                expandable: true;
+                clicked => { root.navigate-special("videos"); }
+            }
+
+            if root.pinned-folders.length > 0 : Rectangle {
+                height: 9px;
+
+                Rectangle {
+                    y: 4px;
+                    height: 1px;
+                    background: Theme.separator;
+                }
+            }
+
+            for pin in root.pinned-folders : Rectangle {
+                height: 30px;
+                background: (root.browse-state == BrowseState.Directory && root.current-path == pin.path)
+                    ? Theme.selected
+                    : (pin-touch.has-hover ? Theme.hover-soft : transparent);
+
+                if root.browse-state == BrowseState.Directory && root.current-path == pin.path : Rectangle {
+                    x: 0;
+                    y: 0;
+                    width: 3px;
+                    height: 100%;
+                    background: Theme.accent;
+                }
+
+                pin-touch := TouchArea {
+                    mouse-cursor: MouseCursor.pointer;
+                    clicked => { root.navigate-to(pin.path); }
+                }
+
+                HorizontalLayout {
+                    padding-left: 14px;
+                    padding-right: 8px;
+                    spacing: 8px;
+
+                    Glyph {
+                        source: @image-url("../icons/folder.svg");
+                        icon-size: 16px;
+                    }
 
                     Text {
-                        text: "×";
-                        width: 100%;
-                        height: 100%;
+                        text: pin.name;
                         font-size: 12px;
-                        color: Theme.text-secondary;
-                        horizontal-alignment: center;
+                        color: Theme.text;
+                        vertical-alignment: center;
+                        horizontal-stretch: 1;
+                        overflow: elide;
+                    }
+
+                    if pin.source != "local" : Text {
+                        text: pin.source == "kde" ? "KDE" : "GTK";
+                        font-size: 9px;
+                        color: Theme.text-muted;
                         vertical-alignment: center;
                     }
 
-                    unpin-touch := TouchArea {
-                        mouse-cursor: MouseCursor.pointer;
-                        clicked => { root.unpin-folder(pin.path); }
+                    if pin.source == "local" : Rectangle {
+                        width: 18px;
+                        height: 18px;
+                        y: 6px;
+                        border-radius: 3px;
+                        background: unpin-touch.has-hover ? Theme.hover : transparent;
+                        visible: pin-touch.has-hover || unpin-touch.has-hover;
+
+                        Text {
+                            text: "×";
+                            width: 100%;
+                            height: 100%;
+                            font-size: 12px;
+                            color: Theme.text-secondary;
+                            horizontal-alignment: center;
+                            vertical-alignment: center;
+                        }
+
+                        unpin-touch := TouchArea {
+                            mouse-cursor: MouseCursor.pointer;
+                            clicked => { root.unpin-folder(pin.path); }
+                        }
                     }
                 }
             }
-        }
 
-        Rectangle {
-            height: 9px;
+            if root.show-drives && root.disks.length > 0 : Rectangle {
+                height: 9px;
+
+                Rectangle {
+                    y: 4px;
+                    height: 1px;
+                    background: Theme.separator;
+                }
+            }
+
+            if root.show-drives : VerticalLayout {
+                spacing: 0;
+
+                for disk in root.disks : Rectangle {
+                    height: 30px;
+                    background: (root.browse-state == BrowseState.Directory && root.current-path == disk.mount)
+                        ? Theme.selected
+                        : (disk-touch.has-hover ? Theme.hover-soft : transparent);
+
+                    if root.browse-state == BrowseState.Directory && root.current-path == disk.mount : Rectangle {
+                        x: 0;
+                        y: 0;
+                        width: 3px;
+                        height: 100%;
+                        background: Theme.accent;
+                    }
+
+                    disk-touch := TouchArea {
+                        mouse-cursor: MouseCursor.pointer;
+                        clicked => { root.navigate-to(disk.mount); }
+                    }
+
+                    HorizontalLayout {
+                        padding-left: 14px;
+                        padding-right: 10px;
+                        spacing: 10px;
+
+                        VerticalLayout {
+                            alignment: center;
+                            horizontal-stretch: 0;
+                            width: 16px;
+
+                            Image {
+                                source: disk.icon.width > 0 ? disk.icon : @image-url("../icons/drive.svg");
+                                width: 16px;
+                                height: 16px;
+                                image-fit: ImageFit.contain;
+                            }
+                        }
+
+                        Text {
+                            text: disk.title;
+                            font-size: 12px;
+                            color: Theme.text;
+                            vertical-alignment: center;
+                            horizontal-stretch: 1;
+                            overflow: elide;
+                        }
+                    }
+                }
+            }
 
             Rectangle {
-                y: 4px;
-                height: 1px;
-                background: Theme.separator;
+                height: 9px;
+
+                Rectangle {
+                    y: 4px;
+                    height: 1px;
+                    background: Theme.separator;
+                }
+            }
+
+            SidebarItem {
+                icon: @image-url("../icons/pc.svg");
+                label: "This PC";
+                selected: root.browse-state == BrowseState.Home;
+                clicked => { root.navigate-home(); }
+            }
+
+            SidebarItem {
+                icon: @image-url("../icons/delete.svg");
+                label: root.trash-count > 0 ? "Trash (\{root.trash-count})" : "Trash";
+                selected: root.browse-state == BrowseState.Trash;
+                clicked => { root.navigate-trash(); }
+            }
+
+            SidebarItem {
+                icon: @image-url("../icons/network.svg");
+                label: "Network";
             }
         }
-
-        SidebarItem {
-            icon: @image-url("../icons/pc.svg");
-            label: "This PC";
-            selected: root.browse-state == BrowseState.Home;
-            clicked => { root.navigate-home(); }
-        }
-
-        SidebarItem {
-            icon: @image-url("../icons/delete.svg");
-            label: "Trash";
-            selected: root.browse-state == BrowseState.Trash;
-            clicked => { root.navigate-trash(); }
-        }
-
-        SidebarItem {
-            icon: @image-url("../icons/network.svg");
-            label: "Network";
-        }
-
-        Rectangle { }
     }
 }
