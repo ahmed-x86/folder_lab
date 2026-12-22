@@ -121,12 +121,12 @@ export component ContextMenuOverlay inherits Rectangle {
                 spacing: 0px;
 
                 MenuRow {
-                    label: "Restore";
+                    label: "Undelete";
                     enabled: root.has-item;
                     clicked => { root.restore-requested(); }
                 }
                 MenuRow {
-                    label: "Delete permanently";
+                    label: "Full delete";
                     icon: @image-url("../icons/delete.svg");
                     enabled: root.has-item;
                     clicked => { root.delete-permanently-requested(); }
