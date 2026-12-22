@@ -427,6 +427,8 @@ pub fn read_directory(
                         date_timestamp: date_secs as i32,
                         file_type: file_type.into(),
                         is_hidden,
+                        is_cut: false,
+                        is_copied: false,
                         icon,
                     })
                 })
