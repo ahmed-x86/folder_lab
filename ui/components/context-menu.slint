@@ -1,8 +1,7 @@
 import { Theme } from "../theme.slint";
 import { Glyph } from "./glyph.slint";
 
-// One row of the file context menu. Disabled rows are visible on purpose:
-// they document the planned actions while only Open / Open With are wired.
+// One row of the file context menu.
 component MenuRow inherits Rectangle {
     in property <string> label;
     in property <bool> enabled: false;
@@ -51,16 +50,37 @@ component MenuRow inherits Rectangle {
     }
 }
 
-// Full-window right-click menu. Only Open and Open With are active for now;
-// the rest of the rows mirror the shape of a classic file-manager menu.
+// Full-window right-click menu adapting to Directory, Trash, and Recent views.
 export component ContextMenuOverlay inherits Rectangle {
     in property <length> anchor-x: 0px;
     in property <length> anchor-y: 0px;
     in property <string> file-name: "";
     in property <bool> is-dir: false;
+    in property <bool> is-archive: false;
+    in property <bool> has-item: true;
+    in property <bool> can-paste: false;
+    in property <bool> in-trash: false;
+    in property <bool> in-recent: false;
 
     callback open-requested();
     callback open-with-requested();
+    callback open-new-window-requested();
+    callback pin-to-quick-access-requested();
+    callback open-in-terminal-requested();
+    callback compress-requested();
+    callback extract-here-requested();
+    callback copy-path-requested();
+    callback cut-requested();
+    callback copy-requested();
+    callback paste-requested();
+    callback create-shortcut-requested();
+    callback delete-requested();
+    callback rename-requested();
+    callback properties-requested();
+    callback restore-requested();
+    callback delete-permanently-requested();
+    callback open-location-requested();
+    callback remove-recent-requested();
     callback close-requested();
 
     width: 100%;
@@ -75,7 +95,7 @@ export component ContextMenuOverlay inherits Rectangle {
 
     menu := Rectangle {
         width: 240px;
-        height: 404px;
+        height: menu-layout.preferred-height;
         x: max(8px, min(root.anchor-x, root.width - self.width - 8px));
         y: max(8px, min(root.anchor-y, root.height - self.height - 8px));
         border-radius: 6px;
@@ -86,78 +106,179 @@ export component ContextMenuOverlay inherits Rectangle {
         drop-shadow-color: #00000055;
         drop-shadow-offset-y: 4px;
 
-        // Consume clicks on the menu surface so the transparent layer behind
-        // it cannot close the menu.
         TouchArea {
             width: 100%;
             height: 100%;
         }
 
-        VerticalLayout {
+        menu-layout := VerticalLayout {
             padding: 4px;
             spacing: 0px;
 
-            MenuRow {
-                label: "Open";
-                enabled: true;
-                clicked => { root.open-requested(); }
-            }
-            MenuRow {
-                label: "Open with…";
-                enabled: true;
-                clicked => { root.open-with-requested(); }
-            }
+            if root.in-trash : VerticalLayout {
+                spacing: 0px;
 
-            Rectangle { height: 1px; background: Theme.separator; }
-
-            MenuRow { label: "Open in new window"; }
-            MenuRow { label: "Pin to Quick access"; }
-            MenuRow { label: "Open in Terminal"; }
-
-            Rectangle { height: 1px; background: Theme.separator; }
-
-            MenuRow { label: "Compress…"; }
-            MenuRow { label: "Extract Here"; }
-
-            Rectangle { height: 1px; background: Theme.separator; }
-
-            MenuRow {
-                label: "Copy as path";
-                icon: @image-url("../icons/copy.svg");
-            }
-            MenuRow {
-                label: "Send to";
-                has-submenu: true;
+                MenuRow {
+                    label: "Restore";
+                    enabled: root.has-item;
+                    clicked => { root.restore-requested(); }
+                }
+                MenuRow {
+                    label: "Delete permanently";
+                    icon: @image-url("../icons/delete.svg");
+                    enabled: root.has-item;
+                    clicked => { root.delete-permanently-requested(); }
+                }
             }
 
-            Rectangle { height: 1px; background: Theme.separator; }
+            if root.in-recent : VerticalLayout {
+                spacing: 0px;
 
-            MenuRow {
-                label: "Cut";
-                icon: @image-url("../icons/cut.svg");
+                MenuRow {
+                    label: "Open";
+                    enabled: root.has-item;
+                    clicked => { root.open-requested(); }
+                }
+                MenuRow {
+                    label: "Open with…";
+                    enabled: root.has-item;
+                    clicked => { root.open-with-requested(); }
+                }
+                MenuRow {
+                    label: "Open item location";
+                    enabled: root.has-item;
+                    clicked => { root.open-location-requested(); }
+                }
+
+                Rectangle { height: 1px; background: Theme.separator; }
+
+                MenuRow {
+                    label: "Copy as path";
+                    icon: @image-url("../icons/copy.svg");
+                    enabled: root.has-item;
+                    clicked => { root.copy-path-requested(); }
+                }
+                MenuRow {
+                    label: "Copy";
+                    icon: @image-url("../icons/copy.svg");
+                    enabled: root.has-item;
+                    clicked => { root.copy-requested(); }
+                }
+                MenuRow {
+                    label: "Remove from Recent";
+                    icon: @image-url("../icons/delete.svg");
+                    enabled: root.has-item;
+                    clicked => { root.remove-recent-requested(); }
+                }
             }
-            MenuRow {
-                label: "Copy";
-                icon: @image-url("../icons/copy.svg");
-            }
 
-            Rectangle { height: 1px; background: Theme.separator; }
+            if !root.in-trash && !root.in-recent : VerticalLayout {
+                spacing: 0px;
 
-            MenuRow { label: "Create shortcut"; }
-            MenuRow {
-                label: "Delete";
-                icon: @image-url("../icons/delete.svg");
-            }
-            MenuRow {
-                label: "Rename";
-                icon: @image-url("../icons/rename.svg");
-            }
+                MenuRow {
+                    label: "Open";
+                    enabled: root.has-item;
+                    clicked => { root.open-requested(); }
+                }
+                MenuRow {
+                    label: "Open with…";
+                    enabled: root.has-item;
+                    clicked => { root.open-with-requested(); }
+                }
 
-            Rectangle { height: 1px; background: Theme.separator; }
+                Rectangle { height: 1px; background: Theme.separator; }
 
-            MenuRow {
-                label: "Properties";
-                icon: @image-url("../icons/properties.svg");
+                MenuRow {
+                    label: "Open in new window";
+                    enabled: !root.has-item || root.is-dir;
+                    clicked => { root.open-new-window-requested(); }
+                }
+                MenuRow {
+                    label: "Pin to Quick access";
+                    enabled: !root.has-item || root.is-dir;
+                    clicked => { root.pin-to-quick-access-requested(); }
+                }
+                MenuRow {
+                    label: "Open in Terminal";
+                    enabled: true;
+                    clicked => { root.open-in-terminal-requested(); }
+                }
+
+                Rectangle { height: 1px; background: Theme.separator; }
+
+                MenuRow {
+                    label: "Compress…";
+                    enabled: root.has-item;
+                    clicked => { root.compress-requested(); }
+                }
+                MenuRow {
+                    label: "Extract Here";
+                    enabled: root.has-item && root.is-archive;
+                    clicked => { root.extract-here-requested(); }
+                }
+
+                Rectangle { height: 1px; background: Theme.separator; }
+
+                MenuRow {
+                    label: "Copy as path";
+                    icon: @image-url("../icons/copy.svg");
+                    enabled: true;
+                    clicked => { root.copy-path-requested(); }
+                }
+                MenuRow {
+                    label: "Send to";
+                    has-submenu: true;
+                }
+
+                Rectangle { height: 1px; background: Theme.separator; }
+
+                MenuRow {
+                    label: "Cut";
+                    icon: @image-url("../icons/cut.svg");
+                    enabled: root.has-item;
+                    clicked => { root.cut-requested(); }
+                }
+                MenuRow {
+                    label: "Copy";
+                    icon: @image-url("../icons/copy.svg");
+                    enabled: root.has-item;
+                    clicked => { root.copy-requested(); }
+                }
+                MenuRow {
+                    label: "Paste";
+                    icon: @image-url("../icons/paste.svg");
+                    enabled: root.can-paste;
+                    clicked => { root.paste-requested(); }
+                }
+
+                Rectangle { height: 1px; background: Theme.separator; }
+
+                MenuRow {
+                    label: "Create shortcut";
+                    enabled: root.has-item;
+                    clicked => { root.create-shortcut-requested(); }
+                }
+                MenuRow {
+                    label: "Delete";
+                    icon: @image-url("../icons/delete.svg");
+                    enabled: root.has-item;
+                    clicked => { root.delete-requested(); }
+                }
+                MenuRow {
+                    label: "Rename";
+                    icon: @image-url("../icons/rename.svg");
+                    enabled: root.has-item;
+                    clicked => { root.rename-requested(); }
+                }
+
+                Rectangle { height: 1px; background: Theme.separator; }
+
+                MenuRow {
+                    label: "Properties";
+                    icon: @image-url("../icons/properties.svg");
+                    enabled: true;
+                    clicked => { root.properties-requested(); }
+                }
             }
         }
     }
