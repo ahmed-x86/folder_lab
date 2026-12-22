@@ -157,15 +157,15 @@ optional polish: other apps, the desktop and the user's session all rely on them
 
 - [ ] Recursive search inside the current folder (H+C)
 - [ ] Instant search in the toolbar, backed by `fd` for speed (H)
-- [ ] “Open item location” from search results / recents (C)
+- [x] “Open item location” from search results / recents (C)
 
 ### 8) Tabs & windows
 
 - [ ] Full tabs: new, close, reopen closed, switch, jump by number (H+C)
 - [x] Multiple windows and “open folder in new window” (H+C)
-- [ ] Open in new tab (`Ctrl+Enter`) (H+C)
+- [x] Open in new tab (`Ctrl+Enter`) (H+C)
 - [ ] Forward a path to the running window when launched with one, plus `--new-window` (H)
-- [ ] Independent history per tab (H)
+- [x] Independent history per tab (H)
 
 ### 9) Sidebar & bookmarks
 
