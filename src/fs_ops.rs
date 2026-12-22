@@ -429,6 +429,7 @@ pub fn read_directory(
                         is_hidden,
                         is_cut: false,
                         is_copied: false,
+                        selected: false,
                         icon,
                     })
                 })
