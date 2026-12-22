@@ -53,6 +53,19 @@ pub fn data_home() -> PathBuf {
         .unwrap_or_else(|| PathBuf::from("/tmp"))
 }
 
+pub fn cache_home() -> PathBuf {
+    non_empty_env("XDG_CACHE_HOME")
+        .or_else(|| home_dir().map(|h| h.join(".cache")))
+        .unwrap_or_else(|| PathBuf::from("/tmp"))
+}
+
+#[allow(dead_code)]
+pub fn state_home() -> PathBuf {
+    non_empty_env("XDG_STATE_HOME")
+        .or_else(|| home_dir().map(|h| h.join(".local/state")))
+        .unwrap_or_else(|| PathBuf::from("/tmp"))
+}
+
 fn data_dirs() -> Vec<PathBuf> {
     let value = env::var("XDG_DATA_DIRS").unwrap_or_else(|_| "/usr/local/share:/usr/share".into());
     value
@@ -60,6 +73,179 @@ fn data_dirs() -> Vec<PathBuf> {
         .filter(|s| !s.is_empty())
         .map(PathBuf::from)
         .collect()
+}
+
+// ── URIs, percent-encoding, and ISO-8601 timestamps ──────────────────────────
+
+fn is_uri_path_unreserved(b: u8) -> bool {
+    b.is_ascii_alphanumeric() || matches!(b, b'/' | b'-' | b'.' | b'_' | b'~')
+}
+
+/// Percent-encodes a filesystem path for `file://` URIs and `.trashinfo` `Path=`
+/// fields, keeping `/` and RFC 3986 unreserved characters intact.
+pub fn percent_encode_path_bytes(bytes: &[u8]) -> String {
+    const HEX: &[u8; 16] = b"0123456789ABCDEF";
+    let mut out = String::with_capacity(bytes.len());
+    for &b in bytes {
+        if is_uri_path_unreserved(b) {
+            out.push(b as char);
+        } else {
+            out.push('%');
+            out.push(HEX[(b >> 4) as usize] as char);
+            out.push(HEX[(b & 0x0f) as usize] as char);
+        }
+    }
+    out
+}
+
+pub fn percent_decode_bytes(input: &str) -> Vec<u8> {
+    let bytes = input.as_bytes();
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i] == b'%' && i + 2 < bytes.len() {
+            let hi = (bytes[i + 1] as char).to_digit(16);
+            let lo = (bytes[i + 2] as char).to_digit(16);
+            if let (Some(h), Some(l)) = (hi, lo) {
+                out.push(((h << 4) | l) as u8);
+                i += 3;
+                continue;
+            }
+        }
+        out.push(bytes[i]);
+        i += 1;
+    }
+    out
+}
+
+pub fn file_uri_from_path(path: &Path) -> String {
+    use std::os::unix::ffi::OsStrExt;
+    let abs = if path.is_absolute() {
+        path.to_path_buf()
+    } else {
+        env::current_dir().map(|c| c.join(path)).unwrap_or_else(|_| path.to_path_buf())
+    };
+    let encoded = percent_encode_path_bytes(abs.as_os_str().as_bytes());
+    if encoded.starts_with('/') {
+        format!("file://{encoded}")
+    } else {
+        format!("file:///{encoded}")
+    }
+}
+
+pub fn path_from_file_uri(uri: &str) -> Option<PathBuf> {
+    use std::ffi::OsString;
+    use std::os::unix::ffi::OsStringExt;
+    let rest = uri
+        .strip_prefix("file://localhost/")
+        .map(|s| format!("/{s}"))
+        .or_else(|| uri.strip_prefix("file://").map(str::to_string))?;
+    if !rest.starts_with('/') {
+        return None;
+    }
+    let decoded = percent_decode_bytes(&rest);
+    Some(PathBuf::from(OsString::from_vec(decoded)))
+}
+
+pub fn now_unix_secs() -> i64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs() as i64)
+        .unwrap_or(0)
+}
+
+pub fn format_iso8601_local(secs: i64) -> String {
+    let mut tm: libc::tm = unsafe { std::mem::zeroed() };
+    unsafe {
+        libc::localtime_r(&secs, &mut tm);
+    }
+    let mut buf = [0u8; 32];
+    let len = unsafe {
+        libc::strftime(
+            buf.as_mut_ptr() as *mut libc::c_char,
+            buf.len(),
+            b"%Y-%m-%dT%H:%M:%S\0".as_ptr() as *const libc::c_char,
+            &tm,
+        )
+    };
+    if len > 0 {
+        String::from_utf8_lossy(&buf[..len]).into_owned()
+    } else {
+        "1970-01-01T00:00:00".to_string()
+    }
+}
+
+pub fn format_iso8601_utc(secs: i64) -> String {
+    let mut tm: libc::tm = unsafe { std::mem::zeroed() };
+    unsafe {
+        libc::gmtime_r(&secs, &mut tm);
+    }
+    let mut buf = [0u8; 32];
+    let len = unsafe {
+        libc::strftime(
+            buf.as_mut_ptr() as *mut libc::c_char,
+            buf.len(),
+            b"%Y-%m-%dT%H:%M:%SZ\0".as_ptr() as *const libc::c_char,
+            &tm,
+        )
+    };
+    if len > 0 {
+        String::from_utf8_lossy(&buf[..len]).into_owned()
+    } else {
+        "1970-01-01T00:00:00Z".to_string()
+    }
+}
+
+fn days_from_civil(y: i64, m: i64, d: i64) -> i64 {
+    let y = y - if m <= 2 { 1 } else { 0 };
+    let era = if y >= 0 { y } else { y - 399 } / 400;
+    let yoe = y - era * 400;
+    let doy = (153 * (m + if m > 2 { -3 } else { 9 }) + 2) / 5 + d - 1;
+    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+    era * 146097 + doe - 719468
+}
+
+/// Parses `YYYY-MM-DDTHH:MM:SS` (with optional fractional seconds and `Z` or `±HH:MM`).
+pub fn parse_iso8601_timestamp(s: &str) -> Option<i64> {
+    let s = s.trim();
+    let (date_part, time_part) = s.split_once('T').or_else(|| s.split_once('t'))?;
+    let mut dp = date_part.split('-');
+    let year: i64 = dp.next()?.parse().ok()?;
+    let month: i64 = dp.next()?.parse().ok()?;
+    let day: i64 = dp.next()?.parse().ok()?;
+    if !(1..=12).contains(&month) || !(1..=31).contains(&day) {
+        return None;
+    }
+
+    let (hms_frac, tz_offset_secs) = if let Some(core) = time_part.strip_suffix('Z').or_else(|| time_part.strip_suffix('z')) {
+        (core, 0i64)
+    } else if let Some(pos) = time_part.rfind('+').or_else(|| time_part.rfind('-')) {
+        let (core, tz) = time_part.split_at(pos);
+        let sign = if tz.starts_with('-') { -1i64 } else { 1i64 };
+        let tz_body = &tz[1..];
+        let (tzh, tzm) = if let Some((h, m)) = tz_body.split_once(':') {
+            (h.parse::<i64>().ok()?, m.parse::<i64>().ok()?)
+        } else if tz_body.len() == 4 {
+            (tz_body[..2].parse::<i64>().ok()?, tz_body[2..].parse::<i64>().ok()?)
+        } else {
+            return None;
+        };
+        (core, sign * (tzh * 3600 + tzm * 60))
+    } else {
+        (time_part, 0i64)
+    };
+
+    let hms = hms_frac.split('.').next().unwrap_or(hms_frac);
+    let mut tp = hms.split(':');
+    let hour: i64 = tp.next()?.parse().ok()?;
+    let min: i64 = tp.next()?.parse().ok()?;
+    let sec: i64 = tp.next()?.parse().ok()?;
+    if !(0..=23).contains(&hour) || !(0..=59).contains(&min) || !(0..=60).contains(&sec) {
+        return None;
+    }
+
+    let days = days_from_civil(year, month, day);
+    Some(days * 86400 + hour * 3600 + min * 60 + sec - tz_offset_secs)
 }
 
 // ── XDG user directories ────────────────────────────────────────────────────
@@ -704,6 +890,75 @@ pub fn open_path(path: &Path) -> Result<(), String> {
     Err(format!("no application found to open {}", path.display()))
 }
 
+/// Opens a terminal window with its working directory set to `dir`.
+pub fn open_in_terminal(dir: &Path) -> Result<(), String> {
+    let target_dir = if dir.is_dir() {
+        dir
+    } else {
+        dir.parent().unwrap_or(Path::new("/"))
+    };
+
+    if which("xdg-terminal-exec").is_some() {
+        return Command::new("xdg-terminal-exec")
+            .current_dir(target_dir)
+            .spawn()
+            .map(|_| ())
+            .map_err(|err| format!("could not run xdg-terminal-exec: {err}"));
+    }
+
+    if let Some(term) = env::var_os("TERMINAL") {
+        let term_str = term.to_string_lossy();
+        if !term_str.is_empty() && which(&term_str).is_some() {
+            return Command::new(term_str.as_ref())
+                .current_dir(target_dir)
+                .spawn()
+                .map(|_| ())
+                .map_err(|err| format!("could not run {term_str}: {err}"));
+        }
+    }
+
+    for candidate in [
+        "konsole",
+        "gnome-terminal",
+        "xfce4-terminal",
+        "kitty",
+        "alacritty",
+        "foot",
+        "wezterm",
+        "ghostty",
+        "xterm",
+    ] {
+        if which(candidate).is_some() {
+            let mut cmd = Command::new(candidate);
+            if candidate == "konsole" {
+                cmd.arg("--workdir").arg(target_dir);
+            } else if candidate == "gnome-terminal" || candidate == "xfce4-terminal" {
+                cmd.arg("--working-directory").arg(target_dir);
+            } else {
+                cmd.current_dir(target_dir);
+            }
+            return cmd
+                .spawn()
+                .map(|_| ())
+                .map_err(|err| format!("could not run {candidate}: {err}"));
+        }
+    }
+
+    Err("no terminal emulator found".to_string())
+}
+
+/// Launches a new Folder Lab window, optionally navigated to `dir`.
+pub fn open_new_window(dir: Option<&Path>) -> Result<(), String> {
+    let exe = env::current_exe().map_err(|err| format!("could not locate current executable: {err}"))?;
+    let mut cmd = Command::new(exe);
+    if let Some(path) = dir {
+        cmd.arg(path);
+    }
+    cmd.spawn()
+        .map(|_| ())
+        .map_err(|err| format!("could not launch new window: {err}"))
+}
+
 // ── Setting the default application ──────────────────────────────────────
 
 /// Rewrites a `mimeapps.list` body with `mime` mapped to `app_id` in
@@ -847,5 +1102,20 @@ mod tests {
     fn fallback_mime_should_cover_common_extensions() {
         assert_eq!(fallback_mime("jpg"), "image/jpeg");
         assert_eq!(fallback_mime("unknown-ext"), "application/octet-stream");
+    }
+
+    #[test]
+    fn file_uri_round_trip_handles_spaces_and_unicode() {
+        let p = PathBuf::from("/tmp/my folder/ملف #1.txt");
+        let uri = file_uri_from_path(&p);
+        assert_eq!(uri, "file:///tmp/my%20folder/%D9%85%D9%84%D9%81%20%231.txt");
+        assert_eq!(path_from_file_uri(&uri), Some(p));
+    }
+
+    #[test]
+    fn iso8601_timestamp_round_trip_utc() {
+        let ts = 1766430000;
+        let formatted = format_iso8601_utc(ts);
+        assert_eq!(parse_iso8601_timestamp(&formatted), Some(ts));
     }
 }
