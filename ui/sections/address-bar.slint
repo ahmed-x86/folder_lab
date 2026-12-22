@@ -1,12 +1,14 @@
 import { Theme } from "../theme.slint";
 import { Glyph } from "../components/glyph.slint";
 import { IconButton } from "../components/icon-button.slint";
+import { BrowseState } from "../types.slint";
 
 export component AddressBar inherits Rectangle {
     height: 36px;
     background: Theme.bg;
 
     in property <string> current-path: "";
+    in property <BrowseState> browse-state: BrowseState.Home;
     in property <bool> can-go-back: false;
     in property <bool> can-go-forward: false;
     in property <bool> can-go-up: false;
@@ -16,6 +18,7 @@ export component AddressBar inherits Rectangle {
     callback navigate-back();
     callback navigate-forward();
     callback navigate-home();
+    callback refresh();
 
     // Whether the address bar is in text-edit mode
     private property <bool> editing: false;
@@ -47,12 +50,8 @@ export component AddressBar inherits Rectangle {
 
         IconButton {
             icon: @image-url("../icons/refresh.svg");
-            enabled: root.current-path != "";
-            clicked => {
-                if (root.current-path != "") {
-                    root.navigate-to(root.current-path);
-                }
-            }
+            enabled: true;
+            clicked => { root.refresh(); }
         }
 
         Rectangle {
@@ -123,7 +122,11 @@ export component AddressBar inherits Rectangle {
                 y: 0;
                 width: parent.width - self.x - 22px; // leave room for chevron
                 height: parent.height;
-                text: root.current-path == "" ? "Folder Lab" : root.current-path;
+                text: root.browse-state == BrowseState.Trash
+                    ? "Trash"
+                    : (root.browse-state == BrowseState.Recent
+                        ? "Recent"
+                        : (root.current-path == "" ? "Folder Lab" : root.current-path));
                 font-size: 12px;
                 color: Theme.text;
                 vertical-alignment: center;
