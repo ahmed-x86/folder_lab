@@ -4,6 +4,9 @@ mod config;
 mod fs_ops;
 mod icon_theme;
 mod nav;
+mod recent;
+mod thumbnails;
+mod trash;
 mod xdg;
 
 use std::cell::RefCell;
@@ -18,11 +21,14 @@ use slint::{Color, ComponentHandle, Model, ModelRc, SharedString, VecModel};
 
 use crate::config::{Config, CustomColors, ThemeChoice};
 use crate::fs_ops::{
-    collect_disks, compute_dir_stats, disk_space, format_count, format_size, get_file_details,
-    read_directory, sort_entries,
+    collect_disks, compress_entry, compute_dir_stats, copy_entry, create_shortcut, disk_space,
+    extract_archive_here, format_count, format_size, format_system_time, get_file_details,
+    get_permissions, is_archive_path, move_entry, read_directory, remove_entry,
+    set_permissions_mode, sort_entries, unique_destination, PermissionsInfo,
 };
 use crate::icon_theme::IconTheme;
 use crate::nav::{NavState, NavTarget};
+use crate::thumbnails::ThumbnailSize;
 
 impl From<ThemeChoice> for ThemePreference {
     fn from(choice: ThemeChoice) -> Self {
@@ -236,20 +242,52 @@ fn custom_from_ui(ui: &AppWindow) -> CustomColors {
     }
 }
 
+fn pinned_models_from_paths(paths: &[String]) -> ModelRc<PinnedFolder> {
+    let rows: Vec<PinnedFolder> = paths
+        .iter()
+        .map(|p| {
+            let pb = PathBuf::from(p);
+            let name = pb
+                .file_name()
+                .map(|n| n.to_string_lossy().into_owned())
+                .filter(|s| !s.is_empty())
+                .unwrap_or_else(|| p.clone());
+            PinnedFolder {
+                name: name.into(),
+                path: p.as_str().into(),
+            }
+        })
+        .collect();
+    ModelRc::new(VecModel::from(rows))
+}
+
 fn save_from_ui(ui: &AppWindow) {
     let preference = ui.global::<Theme>().get_preference();
     let icon_size = ui.get_icon_size().round().clamp(16.0, 256.0) as u16;
     let list_size = ui.get_list_size().round().clamp(12.0, 48.0) as u16;
+    let pinned_model = ui.get_pinned_folders();
+    let pinned_folders = (0..pinned_model.row_count())
+        .filter_map(|i| pinned_model.row_data(i))
+        .map(|p| p.path.to_string())
+        .collect();
     let config = Config {
         theme: ThemeChoice::from(preference),
         view_mode: view_mode_key(ui.get_view_mode()).to_string(),
         icon_size,
         list_size,
         custom: custom_from_ui(ui),
+        pinned_folders,
     };
     if let Err(err) = config.save() {
         eprintln!("folder-lab: could not save settings: {err}");
     }
+}
+
+#[derive(Clone)]
+enum PendingConfirm {
+    PermanentDelete(PathBuf),
+    PermanentTrashDelete(trash::TrashItem),
+    EmptyTrash,
 }
 
 // ─── Clipboard state for cut/copy/paste ──────────────────────────────────────
@@ -326,16 +364,83 @@ fn get_disk_details(disk: &DiskInfo) -> FileDetails {
     }
 }
 
+fn spawn_thumbnail_loader(
+    ui: &AppWindow,
+    entries: &[FileEntry],
+    thumb_gen: &Arc<AtomicU64>,
+) {
+    let gen = thumb_gen.fetch_add(1, Ordering::SeqCst) + 1;
+    let size = if ui.get_icon_size() > 128.0 {
+        ThumbnailSize::Large
+    } else {
+        ThumbnailSize::Normal
+    };
+
+    let targets: Vec<(usize, PathBuf)> = entries
+        .iter()
+        .enumerate()
+        .filter(|(_, e)| !e.is_dir && !e.path.is_empty())
+        .map(|(idx, e)| (idx, PathBuf::from(e.path.as_str())))
+        .collect();
+
+    if targets.is_empty() {
+        return;
+    }
+
+    let gen_clone = thumb_gen.clone();
+    let ui_weak = ui.as_weak();
+    std::thread::spawn(move || {
+        for (idx, path) in targets {
+            if gen_clone.load(Ordering::SeqCst) != gen {
+                return;
+            }
+            if let Some(thumb_path) = thumbnails::get_or_create_thumbnail(&path, size) {
+                if gen_clone.load(Ordering::SeqCst) != gen {
+                    return;
+                }
+                let gen_inner = gen_clone.clone();
+                let path_str = path.to_string_lossy().into_owned();
+                let _ = ui_weak.upgrade_in_event_loop(move |ui| {
+                    if gen_inner.load(Ordering::SeqCst) != gen {
+                        return;
+                    }
+                    let Ok(img) = slint::Image::load_from_path(&thumb_path) else {
+                        return;
+                    };
+                    let files = ui.get_files();
+                    if let Some(vec_model) = files.as_any().downcast_ref::<VecModel<FileEntry>>() {
+                        if let Some(mut row) = vec_model.row_data(idx) {
+                            if row.path.as_str() == path_str {
+                                row.icon = img.clone();
+                                vec_model.set_row_data(idx, row);
+                            }
+                        }
+                    }
+                    if ui.get_selected_index() == idx as i32 {
+                        let mut details = ui.get_selected_details();
+                        if details.has_selection && !details.is_disk {
+                            details.icon = img;
+                            ui.set_selected_details(details);
+                        }
+                    }
+                });
+            }
+        }
+    });
+}
+
 fn apply_directory(
     ui: &AppWindow,
     path: &Path,
     show_hidden: bool,
     folder_calc_gen: &Arc<AtomicU64>,
+    thumb_gen: &Arc<AtomicU64>,
     icon_theme: &IconTheme,
 ) {
     let sort_field = ui.get_sort_field();
     let sort_order = ui.get_sort_order();
     let (state, entries) = read_directory(path, show_hidden, sort_field, sort_order, icon_theme);
+    spawn_thumbnail_loader(ui, &entries, thumb_gen);
     ui.set_files(ModelRc::new(VecModel::from(entries)));
     ui.set_browse_state(state);
     ui.set_selected_index(-1);
@@ -344,9 +449,181 @@ fn apply_directory(
     update_nav_buttons(ui);
 }
 
-fn apply_home(ui: &AppWindow, folder_calc_gen: &Arc<AtomicU64>, icon_theme: &IconTheme) {
+fn apply_home(
+    ui: &AppWindow,
+    folder_calc_gen: &Arc<AtomicU64>,
+    thumb_gen: &Arc<AtomicU64>,
+    icon_theme: &IconTheme,
+) {
+    thumb_gen.fetch_add(1, Ordering::SeqCst);
     ui.set_files(ModelRc::new(VecModel::from(vec![])));
     ui.set_browse_state(BrowseState::Home);
+    ui.set_selected_index(-1);
+    ui.set_current_path(SharedString::from(""));
+    update_details_for_selection(ui, folder_calc_gen, icon_theme);
+    update_nav_buttons(ui);
+}
+
+fn apply_trash(
+    ui: &AppWindow,
+    trash_items: &Rc<RefCell<Vec<trash::TrashItem>>>,
+    folder_calc_gen: &Arc<AtomicU64>,
+    thumb_gen: &Arc<AtomicU64>,
+    icon_theme: &IconTheme,
+) {
+    thumb_gen.fetch_add(1, Ordering::SeqCst);
+    let items = trash::list_trash();
+    let mut entries: Vec<FileEntry> = items
+        .iter()
+        .map(|item| {
+            let icon = icon_theme.icon_for_file(&item.trashed_file_path, item.is_dir);
+            let date_str = if item.deletion_timestamp > 0 {
+                let mut tm: libc::tm = unsafe { std::mem::zeroed() };
+                unsafe { libc::localtime_r(&item.deletion_timestamp, &mut tm) };
+                let mut buf = [0u8; 64];
+                let len = unsafe {
+                    libc::strftime(
+                        buf.as_mut_ptr() as *mut libc::c_char,
+                        buf.len(),
+                        b"%d/%m/%Y %H:%M\0".as_ptr() as *const libc::c_char,
+                        &tm,
+                    )
+                };
+                if len > 0 {
+                    String::from_utf8_lossy(&buf[..len]).into_owned()
+                } else {
+                    item.deletion_date.clone()
+                }
+            } else {
+                item.deletion_date.clone()
+            };
+            let orig_parent = item
+                .original_path
+                .parent()
+                .map(|p| p.to_string_lossy().into_owned())
+                .unwrap_or_default();
+            FileEntry {
+                name: item.display_name.clone().into(),
+                path: item.trashed_file_path.to_string_lossy().into_owned().into(),
+                is_dir: item.is_dir,
+                size: if item.is_dir {
+                    String::new()
+                } else {
+                    format_size(item.size_bytes)
+                }
+                .into(),
+                size_bytes: item.size_bytes as i32,
+                date_modified: date_str.into(),
+                date_timestamp: item.deletion_timestamp as i32,
+                file_type: orig_parent.into(),
+                is_hidden: false,
+                icon,
+            }
+        })
+        .collect();
+    sort_entries(&mut entries, ui.get_sort_field(), ui.get_sort_order());
+    *trash_items.borrow_mut() = items;
+
+    ui.set_files(ModelRc::new(VecModel::from(entries)));
+    ui.set_browse_state(BrowseState::Trash);
+    ui.set_selected_index(-1);
+    ui.set_current_path(SharedString::from(""));
+    update_details_for_selection(ui, folder_calc_gen, icon_theme);
+    update_nav_buttons(ui);
+}
+
+fn apply_recent(
+    ui: &AppWindow,
+    recent_items: &Rc<RefCell<Vec<recent::RecentBookmark>>>,
+    folder_calc_gen: &Arc<AtomicU64>,
+    thumb_gen: &Arc<AtomicU64>,
+    icon_theme: &IconTheme,
+) {
+    let all = recent::load_recent_files();
+    let groups: Vec<SharedString> = recent::bookmark_groups(&all)
+        .into_iter()
+        .map(SharedString::from)
+        .collect();
+    ui.set_recent_groups(ModelRc::new(VecModel::from(groups)));
+
+    let selected_group = ui.get_selected_recent_group().to_string();
+    let group_still_exists = selected_group.is_empty()
+        || all.iter().any(|b| b.groups.iter().any(|g| g == &selected_group));
+    let active_group = if group_still_exists {
+        selected_group
+    } else {
+        ui.set_selected_recent_group("".into());
+        String::new()
+    };
+
+    let mut entries = Vec::new();
+    let mut filtered = Vec::new();
+    for bm in all {
+        if !active_group.is_empty() && !bm.groups.iter().any(|g| g == &active_group) {
+            continue;
+        }
+        let Some(ref path) = bm.path else {
+            continue;
+        };
+        if !path.exists() {
+            continue;
+        }
+        let Ok(meta) = fs::metadata(path) else {
+            continue;
+        };
+        let is_dir = meta.is_dir();
+        let len = meta.len();
+        let (date_str, date_secs) = if bm.modified_ts > 0 {
+            let mut tm: libc::tm = unsafe { std::mem::zeroed() };
+            unsafe { libc::localtime_r(&bm.modified_ts, &mut tm) };
+            let mut buf = [0u8; 64];
+            let len = unsafe {
+                libc::strftime(
+                    buf.as_mut_ptr() as *mut libc::c_char,
+                    buf.len(),
+                    b"%d/%m/%Y %H:%M\0".as_ptr() as *const libc::c_char,
+                    &tm,
+                )
+            };
+            if len > 0 {
+                (String::from_utf8_lossy(&buf[..len]).into_owned(), bm.modified_ts)
+            } else {
+                meta.modified()
+                    .ok()
+                    .map(format_system_time)
+                    .unwrap_or_else(|| ("-".to_string(), 0))
+            }
+        } else {
+            meta.modified()
+                .ok()
+                .map(format_system_time)
+                .unwrap_or_else(|| ("-".to_string(), 0))
+        };
+        let file_type = if bm.groups.is_empty() {
+            bm.mime_type.clone()
+        } else {
+            bm.groups.join(", ")
+        };
+        let icon = icon_theme.icon_for_file(path, is_dir);
+        entries.push(FileEntry {
+            name: bm.title.clone().into(),
+            path: path.to_string_lossy().into_owned().into(),
+            is_dir,
+            size: if is_dir { String::new() } else { format_size(len) }.into(),
+            size_bytes: len as i32,
+            date_modified: date_str.into(),
+            date_timestamp: date_secs as i32,
+            file_type: file_type.into(),
+            is_hidden: false,
+            icon,
+        });
+        filtered.push(bm);
+    }
+
+    *recent_items.borrow_mut() = filtered;
+    spawn_thumbnail_loader(ui, &entries, thumb_gen);
+    ui.set_files(ModelRc::new(VecModel::from(entries)));
+    ui.set_browse_state(BrowseState::Recent);
     ui.set_selected_index(-1);
     ui.set_current_path(SharedString::from(""));
     update_details_for_selection(ui, folder_calc_gen, icon_theme);
@@ -385,14 +662,18 @@ fn update_details_for_selection(
                 ui.set_selected_details(empty_file_details());
             }
         }
-        BrowseState::Directory => {
+        BrowseState::Directory | BrowseState::Trash | BrowseState::Recent => {
             let files = ui.get_files();
             if let Some(entry) = files.row_data(sel as usize) {
-                let current_str = ui.get_current_path().to_string();
-                let item_path = if current_str.is_empty() {
-                    PathBuf::from(entry.name.to_string())
+                let item_path = if !entry.path.is_empty() {
+                    PathBuf::from(entry.path.as_str())
                 } else {
-                    PathBuf::from(&current_str).join(entry.name.to_string())
+                    let current_str = ui.get_current_path().to_string();
+                    if current_str.is_empty() {
+                        PathBuf::from(entry.name.to_string())
+                    } else {
+                        PathBuf::from(&current_str).join(entry.name.to_string())
+                    }
                 };
                 let details = get_file_details(&item_path, icon_theme);
                 let is_dir = details.is_dir;
@@ -548,6 +829,7 @@ fn main() -> Result<(), slint::PlatformError> {
     ui.set_view_mode(saved_mode);
     ui.set_icon_size(saved_size as f32);
     ui.set_list_size(saved.list_size.clamp(12, 48) as f32);
+    ui.set_pinned_folders(pinned_models_from_paths(&saved.pinned_folders));
 
     // ── CLI Argument & Initial Navigation Target ─────────────────────────────
     let cli_arg = env::args().nth(1);
@@ -565,13 +847,30 @@ fn main() -> Result<(), slint::PlatformError> {
 
     let show_hidden = Rc::new(RefCell::new(false));
     let clipboard = Rc::new(RefCell::new(ClipboardState::default()));
+    let sys_clipboard: Rc<RefCell<Option<arboard::Clipboard>>> = Rc::new(RefCell::new(arboard::Clipboard::new().ok()));
+    let pinned_paths = Rc::new(RefCell::new(saved.pinned_folders.clone()));
+    let pending_confirm: Rc<RefCell<Option<PendingConfirm>>> = Rc::new(RefCell::new(None));
+    let rename_target: Rc<RefCell<Option<PathBuf>>> = Rc::new(RefCell::new(None));
+    let properties_target: Rc<RefCell<Option<(PathBuf, u32)>>> = Rc::new(RefCell::new(None));
     let nav = Rc::new(RefCell::new(NavState::new(initial_target.clone())));
+    let trash_items: Rc<RefCell<Vec<trash::TrashItem>>> = Rc::new(RefCell::new(Vec::new()));
+    let recent_items: Rc<RefCell<Vec<recent::RecentBookmark>>> = Rc::new(RefCell::new(Vec::new()));
     let folder_calc_gen = Arc::new(AtomicU64::new(0));
+    let thumb_gen = Arc::new(AtomicU64::new(0));
 
     // Apply the initial target to the UI
     match &initial_target {
-        NavTarget::Home => apply_home(&ui, &folder_calc_gen, &icon_theme),
-        NavTarget::Directory(p) => apply_directory(&ui, p, *show_hidden.borrow(), &folder_calc_gen, &icon_theme),
+        NavTarget::Home => apply_home(&ui, &folder_calc_gen, &thumb_gen, &icon_theme),
+        NavTarget::Directory(p) => apply_directory(
+            &ui,
+            p,
+            *show_hidden.borrow(),
+            &folder_calc_gen,
+            &thumb_gen,
+            &icon_theme,
+        ),
+        NavTarget::Trash => apply_trash(&ui, &trash_items, &folder_calc_gen, &thumb_gen, &icon_theme),
+        NavTarget::Recent => apply_recent(&ui, &recent_items, &folder_calc_gen, &thumb_gen, &icon_theme),
     }
     ui.set_can_go_back(false);
     ui.set_can_go_forward(false);
@@ -590,6 +889,7 @@ fn main() -> Result<(), slint::PlatformError> {
     let nav_clone = nav.clone();
     let show_hidden_clone = show_hidden.clone();
     let folder_calc_gen_clone = folder_calc_gen.clone();
+    let thumb_gen_clone = thumb_gen.clone();
     let icon_theme_clone = icon_theme.clone();
     ui.on_navigate_to(move |raw_path| {
         let Some(ui) = ui_weak.upgrade() else { return };
@@ -613,7 +913,14 @@ fn main() -> Result<(), slint::PlatformError> {
         ui.set_can_go_forward(nav_ref.can_forward());
         drop(nav_ref);
 
-        apply_directory(&ui, &resolved, *show_hidden_clone.borrow(), &folder_calc_gen_clone, &icon_theme_clone);
+        apply_directory(
+            &ui,
+            &resolved,
+            *show_hidden_clone.borrow(),
+            &folder_calc_gen_clone,
+            &thumb_gen_clone,
+            &icon_theme_clone,
+        );
     });
 
     // ── navigate-special (Desktop, Downloads, etc.) ──────────────────────────
@@ -621,6 +928,7 @@ fn main() -> Result<(), slint::PlatformError> {
     let nav_clone = nav.clone();
     let show_hidden_clone = show_hidden.clone();
     let folder_calc_gen_clone = folder_calc_gen.clone();
+    let thumb_gen_clone = thumb_gen.clone();
     let icon_theme_clone = icon_theme.clone();
     ui.on_navigate_special(move |kind| {
         let Some(ui) = ui_weak.upgrade() else { return };
@@ -633,13 +941,21 @@ fn main() -> Result<(), slint::PlatformError> {
         ui.set_can_go_forward(nav_ref.can_forward());
         drop(nav_ref);
 
-        apply_directory(&ui, &resolved, *show_hidden_clone.borrow(), &folder_calc_gen_clone, &icon_theme_clone);
+        apply_directory(
+            &ui,
+            &resolved,
+            *show_hidden_clone.borrow(),
+            &folder_calc_gen_clone,
+            &thumb_gen_clone,
+            &icon_theme_clone,
+        );
     });
 
     // ── navigate-home (This PC) ──────────────────────────────────────────────
     let ui_weak = ui.as_weak();
     let nav_clone = nav.clone();
     let folder_calc_gen_clone = folder_calc_gen.clone();
+    let thumb_gen_clone = thumb_gen.clone();
     let icon_theme_clone = icon_theme.clone();
     ui.on_navigate_home(move || {
         let Some(ui) = ui_weak.upgrade() else { return };
@@ -648,7 +964,41 @@ fn main() -> Result<(), slint::PlatformError> {
         ui.set_can_go_back(nav_ref.can_back());
         ui.set_can_go_forward(nav_ref.can_forward());
         drop(nav_ref);
-        apply_home(&ui, &folder_calc_gen_clone, &icon_theme_clone);
+        apply_home(&ui, &folder_calc_gen_clone, &thumb_gen_clone, &icon_theme_clone);
+    });
+
+    // ── navigate-recent ──────────────────────────────────────────────────────
+    let ui_weak = ui.as_weak();
+    let nav_clone = nav.clone();
+    let recent_clone = recent_items.clone();
+    let folder_calc_gen_clone = folder_calc_gen.clone();
+    let thumb_gen_clone = thumb_gen.clone();
+    let icon_theme_clone = icon_theme.clone();
+    ui.on_navigate_recent(move || {
+        let Some(ui) = ui_weak.upgrade() else { return };
+        nav_clone.borrow_mut().push(NavTarget::Recent);
+        let nav_ref = nav_clone.borrow();
+        ui.set_can_go_back(nav_ref.can_back());
+        ui.set_can_go_forward(nav_ref.can_forward());
+        drop(nav_ref);
+        apply_recent(&ui, &recent_clone, &folder_calc_gen_clone, &thumb_gen_clone, &icon_theme_clone);
+    });
+
+    // ── navigate-trash ───────────────────────────────────────────────────────
+    let ui_weak = ui.as_weak();
+    let nav_clone = nav.clone();
+    let trash_clone = trash_items.clone();
+    let folder_calc_gen_clone = folder_calc_gen.clone();
+    let thumb_gen_clone = thumb_gen.clone();
+    let icon_theme_clone = icon_theme.clone();
+    ui.on_navigate_trash(move || {
+        let Some(ui) = ui_weak.upgrade() else { return };
+        nav_clone.borrow_mut().push(NavTarget::Trash);
+        let nav_ref = nav_clone.borrow();
+        ui.set_can_go_back(nav_ref.can_back());
+        ui.set_can_go_forward(nav_ref.can_forward());
+        drop(nav_ref);
+        apply_trash(&ui, &trash_clone, &folder_calc_gen_clone, &thumb_gen_clone, &icon_theme_clone);
     });
 
     // ── navigate-up ───────────────────────────────────────────────────────────
@@ -656,6 +1006,7 @@ fn main() -> Result<(), slint::PlatformError> {
     let nav_clone = nav.clone();
     let show_hidden_clone = show_hidden.clone();
     let folder_calc_gen_clone = folder_calc_gen.clone();
+    let thumb_gen_clone = thumb_gen.clone();
     let icon_theme_clone = icon_theme.clone();
     ui.on_navigate_up(move || {
         let Some(ui) = ui_weak.upgrade() else { return };
@@ -672,14 +1023,21 @@ fn main() -> Result<(), slint::PlatformError> {
                 ui.set_can_go_back(nav_ref.can_back());
                 ui.set_can_go_forward(nav_ref.can_forward());
                 drop(nav_ref);
-                apply_home(&ui, &folder_calc_gen_clone, &icon_theme_clone);
+                apply_home(&ui, &folder_calc_gen_clone, &thumb_gen_clone, &icon_theme_clone);
             } else {
                 nav_clone.borrow_mut().push(NavTarget::Directory(parent.clone()));
                 let nav_ref = nav_clone.borrow();
                 ui.set_can_go_back(nav_ref.can_back());
                 ui.set_can_go_forward(nav_ref.can_forward());
                 drop(nav_ref);
-                apply_directory(&ui, &parent, *show_hidden_clone.borrow(), &folder_calc_gen_clone, &icon_theme_clone);
+                apply_directory(
+                    &ui,
+                    &parent,
+                    *show_hidden_clone.borrow(),
+                    &folder_calc_gen_clone,
+                    &thumb_gen_clone,
+                    &icon_theme_clone,
+                );
             }
         } else {
             nav_clone.borrow_mut().push(NavTarget::Home);
@@ -687,7 +1045,7 @@ fn main() -> Result<(), slint::PlatformError> {
             ui.set_can_go_back(nav_ref.can_back());
             ui.set_can_go_forward(nav_ref.can_forward());
             drop(nav_ref);
-            apply_home(&ui, &folder_calc_gen_clone, &icon_theme_clone);
+            apply_home(&ui, &folder_calc_gen_clone, &thumb_gen_clone, &icon_theme_clone);
         }
     });
 
@@ -695,7 +1053,10 @@ fn main() -> Result<(), slint::PlatformError> {
     let ui_weak = ui.as_weak();
     let nav_clone = nav.clone();
     let show_hidden_clone = show_hidden.clone();
+    let trash_clone = trash_items.clone();
+    let recent_clone = recent_items.clone();
     let folder_calc_gen_clone = folder_calc_gen.clone();
+    let thumb_gen_clone = thumb_gen.clone();
     let icon_theme_clone = icon_theme.clone();
     ui.on_navigate_back(move || {
         let Some(ui) = ui_weak.upgrade() else { return };
@@ -707,8 +1068,17 @@ fn main() -> Result<(), slint::PlatformError> {
             ui.set_can_go_back(can_back);
             ui.set_can_go_forward(can_forward);
             match target {
-                NavTarget::Home => apply_home(&ui, &folder_calc_gen_clone, &icon_theme_clone),
-                NavTarget::Directory(path) => apply_directory(&ui, &path, *show_hidden_clone.borrow(), &folder_calc_gen_clone, &icon_theme_clone),
+                NavTarget::Home => apply_home(&ui, &folder_calc_gen_clone, &thumb_gen_clone, &icon_theme_clone),
+                NavTarget::Directory(path) => apply_directory(
+                    &ui,
+                    &path,
+                    *show_hidden_clone.borrow(),
+                    &folder_calc_gen_clone,
+                    &thumb_gen_clone,
+                    &icon_theme_clone,
+                ),
+                NavTarget::Trash => apply_trash(&ui, &trash_clone, &folder_calc_gen_clone, &thumb_gen_clone, &icon_theme_clone),
+                NavTarget::Recent => apply_recent(&ui, &recent_clone, &folder_calc_gen_clone, &thumb_gen_clone, &icon_theme_clone),
             }
         }
     });
@@ -717,7 +1087,10 @@ fn main() -> Result<(), slint::PlatformError> {
     let ui_weak = ui.as_weak();
     let nav_clone = nav.clone();
     let show_hidden_clone = show_hidden.clone();
+    let trash_clone = trash_items.clone();
+    let recent_clone = recent_items.clone();
     let folder_calc_gen_clone = folder_calc_gen.clone();
+    let thumb_gen_clone = thumb_gen.clone();
     let icon_theme_clone = icon_theme.clone();
     ui.on_navigate_forward(move || {
         let Some(ui) = ui_weak.upgrade() else { return };
@@ -729,8 +1102,17 @@ fn main() -> Result<(), slint::PlatformError> {
             ui.set_can_go_back(can_back);
             ui.set_can_go_forward(can_forward);
             match target {
-                NavTarget::Home => apply_home(&ui, &folder_calc_gen_clone, &icon_theme_clone),
-                NavTarget::Directory(path) => apply_directory(&ui, &path, *show_hidden_clone.borrow(), &folder_calc_gen_clone, &icon_theme_clone),
+                NavTarget::Home => apply_home(&ui, &folder_calc_gen_clone, &thumb_gen_clone, &icon_theme_clone),
+                NavTarget::Directory(path) => apply_directory(
+                    &ui,
+                    &path,
+                    *show_hidden_clone.borrow(),
+                    &folder_calc_gen_clone,
+                    &thumb_gen_clone,
+                    &icon_theme_clone,
+                ),
+                NavTarget::Trash => apply_trash(&ui, &trash_clone, &folder_calc_gen_clone, &thumb_gen_clone, &icon_theme_clone),
+                NavTarget::Recent => apply_recent(&ui, &recent_clone, &folder_calc_gen_clone, &thumb_gen_clone, &icon_theme_clone),
             }
         }
     });
@@ -738,17 +1120,41 @@ fn main() -> Result<(), slint::PlatformError> {
     // ── refresh ───────────────────────────────────────────────────────────────
     let ui_weak = ui.as_weak();
     let show_hidden_clone = show_hidden.clone();
+    let trash_clone = trash_items.clone();
+    let recent_clone = recent_items.clone();
     let folder_calc_gen_clone = folder_calc_gen.clone();
+    let thumb_gen_clone = thumb_gen.clone();
     let icon_theme_clone = icon_theme.clone();
     ui.on_refresh(move || {
         let Some(ui) = ui_weak.upgrade() else { return };
-        let current_str = ui.get_current_path().to_string();
-        if current_str.is_empty() {
-            ui.set_disks(ModelRc::new(VecModel::from(collect_disks(&icon_theme_clone))));
-            apply_home(&ui, &folder_calc_gen_clone, &icon_theme_clone);
-        } else {
-            let path = PathBuf::from(&current_str);
-            apply_directory(&ui, &path, *show_hidden_clone.borrow(), &folder_calc_gen_clone, &icon_theme_clone);
+        match ui.get_browse_state() {
+            BrowseState::Home => {
+                ui.set_disks(ModelRc::new(VecModel::from(collect_disks(&icon_theme_clone))));
+                apply_home(&ui, &folder_calc_gen_clone, &thumb_gen_clone, &icon_theme_clone);
+            }
+            BrowseState::Trash => {
+                apply_trash(&ui, &trash_clone, &folder_calc_gen_clone, &thumb_gen_clone, &icon_theme_clone);
+            }
+            BrowseState::Recent => {
+                apply_recent(&ui, &recent_clone, &folder_calc_gen_clone, &thumb_gen_clone, &icon_theme_clone);
+            }
+            BrowseState::Directory | BrowseState::Empty | BrowseState::NoPermission => {
+                let current_str = ui.get_current_path().to_string();
+                if current_str.is_empty() {
+                    ui.set_disks(ModelRc::new(VecModel::from(collect_disks(&icon_theme_clone))));
+                    apply_home(&ui, &folder_calc_gen_clone, &thumb_gen_clone, &icon_theme_clone);
+                } else {
+                    let path = PathBuf::from(&current_str);
+                    apply_directory(
+                        &ui,
+                        &path,
+                        *show_hidden_clone.borrow(),
+                        &folder_calc_gen_clone,
+                        &thumb_gen_clone,
+                        &icon_theme_clone,
+                    );
+                }
+            }
         }
     });
 
@@ -794,7 +1200,7 @@ fn main() -> Result<(), slint::PlatformError> {
                 ui.set_selected_index(next_index);
                 update_details_for_selection(&ui, &folder_calc_gen_clone, &icon_theme_clone);
             }
-            BrowseState::Directory => {
+            BrowseState::Directory | BrowseState::Trash | BrowseState::Recent => {
                 let files = ui.get_files();
                 let count = files.row_count();
                 if count == 0 {
@@ -833,7 +1239,7 @@ fn main() -> Result<(), slint::PlatformError> {
         let Some(ui) = ui_weak.upgrade() else { return };
         let count = match ui.get_browse_state() {
             BrowseState::Home => ui.get_disks().row_count() as i32,
-            BrowseState::Directory => ui.get_files().row_count() as i32,
+            BrowseState::Directory | BrowseState::Trash | BrowseState::Recent => ui.get_files().row_count() as i32,
             _ => 0,
         };
         if count == 0 {
@@ -853,7 +1259,9 @@ fn main() -> Result<(), slint::PlatformError> {
     let ui_weak = ui.as_weak();
     let nav_clone = nav.clone();
     let show_hidden_clone = show_hidden.clone();
+    let recent_clone = recent_items.clone();
     let folder_calc_gen_clone = folder_calc_gen.clone();
+    let thumb_gen_clone = thumb_gen.clone();
     let icon_theme_clone = icon_theme.clone();
     ui.on_activate_selected(move || {
         let Some(ui) = ui_weak.upgrade() else { return };
@@ -874,31 +1282,52 @@ fn main() -> Result<(), slint::PlatformError> {
                 ui.set_can_go_forward(nav_ref.can_forward());
                 drop(nav_ref);
 
-                apply_directory(&ui, &resolved, *show_hidden_clone.borrow(), &folder_calc_gen_clone, &icon_theme_clone);
+                apply_directory(
+                    &ui,
+                    &resolved,
+                    *show_hidden_clone.borrow(),
+                    &folder_calc_gen_clone,
+                    &thumb_gen_clone,
+                    &icon_theme_clone,
+                );
             }
             return;
         }
 
-        if ui.get_browse_state() == BrowseState::Directory {
+        if ui.get_browse_state() == BrowseState::Directory || ui.get_browse_state() == BrowseState::Recent {
             let files = ui.get_files();
             if let Some(entry) = files.row_data(sel as usize) {
+                let path = if !entry.path.is_empty() {
+                    PathBuf::from(entry.path.as_str())
+                } else {
+                    PathBuf::from(ui.get_current_path().to_string()).join(entry.name.to_string())
+                };
                 if entry.is_dir {
-                    let current_str = ui.get_current_path().to_string();
-                    let target = PathBuf::from(&current_str).join(entry.name.to_string());
-                    let resolved = target.canonicalize().unwrap_or(target);
-
+                    let resolved = path.canonicalize().unwrap_or(path);
                     nav_clone.borrow_mut().push(NavTarget::Directory(resolved.clone()));
                     let nav_ref = nav_clone.borrow();
                     ui.set_can_go_back(nav_ref.can_back());
                     ui.set_can_go_forward(nav_ref.can_forward());
                     drop(nav_ref);
 
-                    apply_directory(&ui, &resolved, *show_hidden_clone.borrow(), &folder_calc_gen_clone, &icon_theme_clone);
+                    apply_directory(
+                        &ui,
+                        &resolved,
+                        *show_hidden_clone.borrow(),
+                        &folder_calc_gen_clone,
+                        &thumb_gen_clone,
+                        &icon_theme_clone,
+                    );
                 } else {
-                    let current_str = ui.get_current_path().to_string();
-                    let path = PathBuf::from(&current_str).join(entry.name.to_string());
-                    if let Err(err) = xdg::open_path(&path) {
-                        eprintln!("folder-lab: {err}");
+                    match xdg::open_path(&path) {
+                        Ok(()) => {
+                            let mime = xdg::mime_for_path(&path);
+                            let _ = recent::record_recent_file(&path, &mime, "Folder Lab", "folder-lab %u");
+                            if ui.get_browse_state() == BrowseState::Recent {
+                                apply_recent(&ui, &recent_clone, &folder_calc_gen_clone, &thumb_gen_clone, &icon_theme_clone);
+                            }
+                        }
+                        Err(err) => eprintln!("folder-lab: {err}"),
                     }
                 }
             }
@@ -911,7 +1340,8 @@ fn main() -> Result<(), slint::PlatformError> {
     let icon_theme_clone = icon_theme.clone();
     ui.on_sort_changed(move |field, order| {
         let Some(ui) = ui_weak.upgrade() else { return };
-        if ui.get_browse_state() != BrowseState::Directory {
+        let state = ui.get_browse_state();
+        if state != BrowseState::Directory && state != BrowseState::Trash && state != BrowseState::Recent {
             return;
         }
         let files_rc = ui.get_files();
@@ -934,9 +1364,24 @@ fn main() -> Result<(), slint::PlatformError> {
     });
 
     let ui_weak = ui.as_weak();
+    let thumb_gen_clone = thumb_gen.clone();
+    let prev_large_thumb = Rc::new(RefCell::new(ui.get_icon_size() > 128.0));
     ui.on_icon_size_changed(move || {
         let Some(ui) = ui_weak.upgrade() else { return };
         save_from_ui(&ui);
+        let is_large = ui.get_icon_size() > 128.0;
+        let mut prev = prev_large_thumb.borrow_mut();
+        if *prev != is_large {
+            *prev = is_large;
+            let state = ui.get_browse_state();
+            if state == BrowseState::Directory || state == BrowseState::Recent {
+                let files_rc = ui.get_files();
+                let entries: Vec<FileEntry> = (0..files_rc.row_count())
+                    .filter_map(|i| files_rc.row_data(i))
+                    .collect();
+                spawn_thumbnail_loader(&ui, &entries, &thumb_gen_clone);
+            }
+        }
     });
 
     let ui_weak = ui.as_weak();
@@ -946,16 +1391,59 @@ fn main() -> Result<(), slint::PlatformError> {
     });
 
     // ── Open files / "Open with" chooser ──────────────────────────────────────
-    let ui_weak = ui.as_weak();
-    ui.on_open_path(move |name| {
-        let Some(ui) = ui_weak.upgrade() else { return };
+    let resolve_item_path = |ui: &AppWindow, name: &str| -> Option<PathBuf> {
+        let sel = ui.get_selected_index();
+        if sel >= 0 {
+            if let Some(entry) = ui.get_files().row_data(sel as usize) {
+                if !entry.path.is_empty() && entry.name.as_str() == name {
+                    return Some(PathBuf::from(entry.path.as_str()));
+                }
+            }
+        }
         let current = ui.get_current_path().to_string();
         if current.is_empty() {
+            None
+        } else {
+            Some(PathBuf::from(current).join(name))
+        }
+    };
+
+    let ui_weak = ui.as_weak();
+    let nav_clone = nav.clone();
+    let show_hidden_clone = show_hidden.clone();
+    let recent_clone = recent_items.clone();
+    let folder_calc_gen_clone = folder_calc_gen.clone();
+    let thumb_gen_clone = thumb_gen.clone();
+    let icon_theme_clone = icon_theme.clone();
+    ui.on_open_path(move |name| {
+        let Some(ui) = ui_weak.upgrade() else { return };
+        let Some(path) = resolve_item_path(&ui, name.as_str()) else { return };
+        if path.is_dir() {
+            let resolved = path.canonicalize().unwrap_or(path);
+            nav_clone.borrow_mut().push(NavTarget::Directory(resolved.clone()));
+            let nav_ref = nav_clone.borrow();
+            ui.set_can_go_back(nav_ref.can_back());
+            ui.set_can_go_forward(nav_ref.can_forward());
+            drop(nav_ref);
+            apply_directory(
+                &ui,
+                &resolved,
+                *show_hidden_clone.borrow(),
+                &folder_calc_gen_clone,
+                &thumb_gen_clone,
+                &icon_theme_clone,
+            );
             return;
         }
-        let path = PathBuf::from(current).join(name.to_string());
-        if let Err(err) = xdg::open_path(&path) {
-            eprintln!("folder-lab: {err}");
+        match xdg::open_path(&path) {
+            Ok(()) => {
+                let mime = xdg::mime_for_path(&path);
+                let _ = recent::record_recent_file(&path, &mime, "Folder Lab", "folder-lab %u");
+                if ui.get_browse_state() == BrowseState::Recent {
+                    apply_recent(&ui, &recent_clone, &folder_calc_gen_clone, &thumb_gen_clone, &icon_theme_clone);
+                }
+            }
+            Err(err) => eprintln!("folder-lab: {err}"),
         }
     });
 
@@ -966,11 +1454,7 @@ fn main() -> Result<(), slint::PlatformError> {
     let target_clone = open_with_target.clone();
     ui.on_open_with(move |name| {
         let Some(ui) = ui_weak.upgrade() else { return };
-        let current = ui.get_current_path().to_string();
-        if current.is_empty() {
-            return;
-        }
-        let path = PathBuf::from(current).join(name.to_string());
+        let Some(path) = resolve_item_path(&ui, name.as_str()) else { return };
         *target_clone.borrow_mut() = Some(path.clone());
         fill_open_with(&ui, &path, false, &icon_theme_clone);
         ui.set_open_with_set_default(false);
@@ -994,21 +1478,36 @@ fn main() -> Result<(), slint::PlatformError> {
         }
     });
 
+    let ui_weak = ui.as_weak();
     let target_clone = open_with_target.clone();
+    let recent_clone = recent_items.clone();
+    let folder_calc_gen_clone = folder_calc_gen.clone();
+    let thumb_gen_clone = thumb_gen.clone();
+    let icon_theme_clone = icon_theme.clone();
     ui.on_launch_app(move |app_id, set_default| {
         let Some(path) = target_clone.borrow().clone() else { return };
         let app_id = app_id.to_string();
         let Some(app) = xdg::desktop_apps().into_iter().find(|a| a.id == app_id) else {
             return;
         };
+        let mime = xdg::mime_for_path(&path);
         if set_default {
-            let mime = xdg::mime_for_path(&path);
             if let Err(err) = xdg::set_default_app(&mime, &app_id) {
                 eprintln!("folder-lab: could not set default application: {err}");
             }
         }
-        if let Err(err) = xdg::launch_app(&app, &path) {
-            eprintln!("folder-lab: {err}");
+        match xdg::launch_app(&app, &path) {
+            Ok(()) => {
+                if !path.is_dir() {
+                    let _ = recent::record_recent_file(&path, &mime, &app.name, &app.exec);
+                    if let Some(ui) = ui_weak.upgrade() {
+                        if ui.get_browse_state() == BrowseState::Recent {
+                            apply_recent(&ui, &recent_clone, &folder_calc_gen_clone, &thumb_gen_clone, &icon_theme_clone);
+                        }
+                    }
+                }
+            }
+            Err(err) => eprintln!("folder-lab: {err}"),
         }
     });
 
@@ -1016,6 +1515,7 @@ fn main() -> Result<(), slint::PlatformError> {
     let ui_weak = ui.as_weak();
     let show_hidden_clone = show_hidden.clone();
     let folder_calc_gen_clone = folder_calc_gen.clone();
+    let thumb_gen_clone = thumb_gen.clone();
     let icon_theme_clone = icon_theme.clone();
     ui.on_new_folder(move || {
         let Some(ui) = ui_weak.upgrade() else { return };
@@ -1031,13 +1531,23 @@ fn main() -> Result<(), slint::PlatformError> {
             counter += 1;
         }
         let _ = fs::create_dir(base_dir.join(&folder_name));
-        apply_directory(&ui, &base_dir, *show_hidden_clone.borrow(), &folder_calc_gen_clone, &icon_theme_clone);
+        apply_directory(
+            &ui,
+            &base_dir,
+            *show_hidden_clone.borrow(),
+            &folder_calc_gen_clone,
+            &thumb_gen_clone,
+            &icon_theme_clone,
+        );
     });
 
-    // ── Delete action ─────────────────────────────────────────────────────────
+    // ── Delete (Trash in Directory, delete permanently in Trash, remove in Recent)
     let ui_weak = ui.as_weak();
     let show_hidden_clone = show_hidden.clone();
+    let trash_clone = trash_items.clone();
+    let recent_clone = recent_items.clone();
     let folder_calc_gen_clone = folder_calc_gen.clone();
+    let thumb_gen_clone = thumb_gen.clone();
     let icon_theme_clone = icon_theme.clone();
     ui.on_delete(move || {
         let Some(ui) = ui_weak.upgrade() else { return };
@@ -1046,15 +1556,219 @@ fn main() -> Result<(), slint::PlatformError> {
             return;
         }
         let files = ui.get_files();
-        if let Some(entry) = files.row_data(sel as usize) {
-            let current_str = ui.get_current_path().to_string();
-            let path = PathBuf::from(&current_str).join(entry.name.to_string());
-            if entry.is_dir {
-                let _ = fs::remove_dir_all(&path);
-            } else {
-                let _ = fs::remove_file(&path);
+        let Some(entry) = files.row_data(sel as usize) else { return };
+        match ui.get_browse_state() {
+            BrowseState::Directory => {
+                let current_str = ui.get_current_path().to_string();
+                let path = if !entry.path.is_empty() {
+                    PathBuf::from(entry.path.as_str())
+                } else {
+                    PathBuf::from(&current_str).join(entry.name.to_string())
+                };
+                if let Err(err) = trash::move_to_trash(&path) {
+                    eprintln!("folder-lab: {err}");
+                }
+                apply_directory(
+                    &ui,
+                    &PathBuf::from(&current_str),
+                    *show_hidden_clone.borrow(),
+                    &folder_calc_gen_clone,
+                    &thumb_gen_clone,
+                    &icon_theme_clone,
+                );
             }
-            apply_directory(&ui, &PathBuf::from(&current_str), *show_hidden_clone.borrow(), &folder_calc_gen_clone, &icon_theme_clone);
+            BrowseState::Trash => {
+                let target = PathBuf::from(entry.path.as_str());
+                let found = trash_clone
+                    .borrow()
+                    .iter()
+                    .find(|t| t.trashed_file_path == target)
+                    .cloned();
+                if let Some(item) = found {
+                    if let Err(err) = trash::delete_permanently(&item) {
+                        eprintln!("folder-lab: {err}");
+                    }
+                }
+                apply_trash(&ui, &trash_clone, &folder_calc_gen_clone, &thumb_gen_clone, &icon_theme_clone);
+            }
+            BrowseState::Recent => {
+                if !entry.path.is_empty() {
+                    if let Err(err) = recent::remove_recent_file(entry.path.as_str()) {
+                        eprintln!("folder-lab: {err}");
+                    }
+                }
+                apply_recent(&ui, &recent_clone, &folder_calc_gen_clone, &thumb_gen_clone, &icon_theme_clone);
+            }
+            _ => {}
+        }
+    });
+
+    // ── Permanent Delete (Shift+Delete or Trash "Delete permanently", with confirmation)
+    let ui_weak = ui.as_weak();
+    let trash_clone = trash_items.clone();
+    let confirm_clone = pending_confirm.clone();
+    ui.on_permanent_delete(move || {
+        let Some(ui) = ui_weak.upgrade() else { return };
+        let sel = ui.get_selected_index();
+        if sel < 0 {
+            return;
+        }
+        let Some(entry) = ui.get_files().row_data(sel as usize) else { return };
+        match ui.get_browse_state() {
+            BrowseState::Directory => {
+                let current_str = ui.get_current_path().to_string();
+                let path = if !entry.path.is_empty() {
+                    PathBuf::from(entry.path.as_str())
+                } else {
+                    PathBuf::from(&current_str).join(entry.name.to_string())
+                };
+                *confirm_clone.borrow_mut() = Some(PendingConfirm::PermanentDelete(path));
+                ui.set_confirm_title("Delete permanently".into());
+                ui.set_confirm_message(
+                    format!("Permanently delete \"{}\"? This cannot be undone.", entry.name).into(),
+                );
+                ui.set_confirm_button_label("Delete".into());
+                ui.set_confirm_visible(true);
+            }
+            BrowseState::Trash => {
+                let target = PathBuf::from(entry.path.as_str());
+                let found = trash_clone
+                    .borrow()
+                    .iter()
+                    .find(|t| t.trashed_file_path == target)
+                    .cloned();
+                if let Some(item) = found {
+                    *confirm_clone.borrow_mut() = Some(PendingConfirm::PermanentTrashDelete(item));
+                    ui.set_confirm_title("Delete permanently".into());
+                    ui.set_confirm_message(
+                        format!("Permanently delete \"{}\" from Trash?", entry.name).into(),
+                    );
+                    ui.set_confirm_button_label("Delete".into());
+                    ui.set_confirm_visible(true);
+                }
+            }
+            _ => {}
+        }
+    });
+
+    // ── Trash actions (Restore / Empty Trash with confirmation) ───────────────
+    let ui_weak = ui.as_weak();
+    let trash_clone = trash_items.clone();
+    let folder_calc_gen_clone = folder_calc_gen.clone();
+    let thumb_gen_clone = thumb_gen.clone();
+    let icon_theme_clone = icon_theme.clone();
+    ui.on_restore_selected(move || {
+        let Some(ui) = ui_weak.upgrade() else { return };
+        if ui.get_browse_state() != BrowseState::Trash {
+            return;
+        }
+        let sel = ui.get_selected_index();
+        if sel < 0 {
+            return;
+        }
+        let Some(entry) = ui.get_files().row_data(sel as usize) else { return };
+        let target = PathBuf::from(entry.path.as_str());
+        let found = trash_clone
+            .borrow()
+            .iter()
+            .find(|t| t.trashed_file_path == target)
+            .cloned();
+        if let Some(item) = found {
+            if let Err(err) = trash::restore_item(&item) {
+                eprintln!("folder-lab: {err}");
+            }
+        }
+        apply_trash(&ui, &trash_clone, &folder_calc_gen_clone, &thumb_gen_clone, &icon_theme_clone);
+    });
+
+    let ui_weak = ui.as_weak();
+    let confirm_clone = pending_confirm.clone();
+    ui.on_empty_trash(move || {
+        let Some(ui) = ui_weak.upgrade() else { return };
+        if ui.get_files().row_count() == 0 {
+            return;
+        }
+        *confirm_clone.borrow_mut() = Some(PendingConfirm::EmptyTrash);
+        ui.set_confirm_title("Empty Trash".into());
+        ui.set_confirm_message(
+            "Permanently delete all items in Trash? This cannot be undone.".into(),
+        );
+        ui.set_confirm_button_label("Empty Trash".into());
+        ui.set_confirm_visible(true);
+    });
+
+    let ui_weak = ui.as_weak();
+    let confirm_clone = pending_confirm.clone();
+    let show_hidden_clone = show_hidden.clone();
+    let trash_clone = trash_items.clone();
+    let folder_calc_gen_clone = folder_calc_gen.clone();
+    let thumb_gen_clone = thumb_gen.clone();
+    let icon_theme_clone = icon_theme.clone();
+    ui.on_confirm_accepted(move || {
+        let Some(ui) = ui_weak.upgrade() else { return };
+        let Some(action) = confirm_clone.borrow_mut().take() else { return };
+        match action {
+            PendingConfirm::PermanentDelete(path) => {
+                if let Err(err) = remove_entry(&path) {
+                    eprintln!("folder-lab: could not delete {}: {err}", path.display());
+                }
+                let current_str = ui.get_current_path().to_string();
+                if !current_str.is_empty() {
+                    apply_directory(
+                        &ui,
+                        &PathBuf::from(&current_str),
+                        *show_hidden_clone.borrow(),
+                        &folder_calc_gen_clone,
+                        &thumb_gen_clone,
+                        &icon_theme_clone,
+                    );
+                }
+            }
+            PendingConfirm::PermanentTrashDelete(item) => {
+                if let Err(err) = trash::delete_permanently(&item) {
+                    eprintln!("folder-lab: {err}");
+                }
+                apply_trash(&ui, &trash_clone, &folder_calc_gen_clone, &thumb_gen_clone, &icon_theme_clone);
+            }
+            PendingConfirm::EmptyTrash => {
+                if let Err(err) = trash::empty_trash() {
+                    eprintln!("folder-lab: {err}");
+                }
+                if ui.get_browse_state() == BrowseState::Trash {
+                    apply_trash(&ui, &trash_clone, &folder_calc_gen_clone, &thumb_gen_clone, &icon_theme_clone);
+                }
+            }
+        }
+    });
+
+    // ── Recent actions (Filter by group / Clear) ─────────────────────────────
+    let ui_weak = ui.as_weak();
+    let recent_clone = recent_items.clone();
+    let folder_calc_gen_clone = folder_calc_gen.clone();
+    let thumb_gen_clone = thumb_gen.clone();
+    let icon_theme_clone = icon_theme.clone();
+    ui.on_recent_group_selected(move |group| {
+        let Some(ui) = ui_weak.upgrade() else { return };
+        ui.set_selected_recent_group(group);
+        if ui.get_browse_state() == BrowseState::Recent {
+            apply_recent(&ui, &recent_clone, &folder_calc_gen_clone, &thumb_gen_clone, &icon_theme_clone);
+        }
+    });
+
+    let ui_weak = ui.as_weak();
+    let recent_clone = recent_items.clone();
+    let folder_calc_gen_clone = folder_calc_gen.clone();
+    let thumb_gen_clone = thumb_gen.clone();
+    let icon_theme_clone = icon_theme.clone();
+    ui.on_clear_recent(move || {
+        let Some(ui) = ui_weak.upgrade() else { return };
+        let grp = ui.get_selected_recent_group().to_string();
+        let filter = (!grp.is_empty()).then_some(grp.as_str());
+        if let Err(err) = recent::clear_recent_files(filter) {
+            eprintln!("folder-lab: {err}");
+        }
+        if ui.get_browse_state() == BrowseState::Recent {
+            apply_recent(&ui, &recent_clone, &folder_calc_gen_clone, &thumb_gen_clone, &icon_theme_clone);
         }
     });
 
@@ -1063,13 +1777,24 @@ fn main() -> Result<(), slint::PlatformError> {
     let clip_clone = clipboard.clone();
     ui.on_copy(move || {
         let Some(ui) = ui_weak.upgrade() else { return };
+        let state = ui.get_browse_state();
+        if state != BrowseState::Directory && state != BrowseState::Recent {
+            return;
+        }
         let sel = ui.get_selected_index();
-        if sel < 0 { return; }
+        if sel < 0 {
+            return;
+        }
         if let Some(entry) = ui.get_files().row_data(sel as usize) {
-            let path = PathBuf::from(ui.get_current_path().to_string()).join(entry.name.to_string());
+            let path = if !entry.path.is_empty() {
+                PathBuf::from(entry.path.as_str())
+            } else {
+                PathBuf::from(ui.get_current_path().to_string()).join(entry.name.to_string())
+            };
             let mut clip = clip_clone.borrow_mut();
             clip.paths = vec![path];
             clip.is_cut = false;
+            ui.set_can_paste(true);
         }
     });
 
@@ -1077,13 +1802,23 @@ fn main() -> Result<(), slint::PlatformError> {
     let clip_clone = clipboard.clone();
     ui.on_cut(move || {
         let Some(ui) = ui_weak.upgrade() else { return };
+        if ui.get_browse_state() != BrowseState::Directory {
+            return;
+        }
         let sel = ui.get_selected_index();
-        if sel < 0 { return; }
+        if sel < 0 {
+            return;
+        }
         if let Some(entry) = ui.get_files().row_data(sel as usize) {
-            let path = PathBuf::from(ui.get_current_path().to_string()).join(entry.name.to_string());
+            let path = if !entry.path.is_empty() {
+                PathBuf::from(entry.path.as_str())
+            } else {
+                PathBuf::from(ui.get_current_path().to_string()).join(entry.name.to_string())
+            };
             let mut clip = clip_clone.borrow_mut();
             clip.paths = vec![path];
             clip.is_cut = true;
+            ui.set_can_paste(true);
         }
     });
 
@@ -1091,36 +1826,515 @@ fn main() -> Result<(), slint::PlatformError> {
     let clip_clone = clipboard.clone();
     let show_hidden_clone = show_hidden.clone();
     let folder_calc_gen_clone = folder_calc_gen.clone();
+    let thumb_gen_clone = thumb_gen.clone();
     let icon_theme_clone = icon_theme.clone();
     ui.on_paste(move || {
         let Some(ui) = ui_weak.upgrade() else { return };
         let current_str = ui.get_current_path().to_string();
-        if current_str.is_empty() { return; }
+        if current_str.is_empty() {
+            return;
+        }
         let dest_dir = PathBuf::from(&current_str);
 
         let mut clip = clip_clone.borrow_mut();
+        if clip.paths.is_empty() {
+            return;
+        }
         for src in &clip.paths {
-            if let Some(name) = src.file_name() {
-                let dest = dest_dir.join(name);
-                if clip.is_cut {
-                    let _ = fs::rename(src, &dest);
-                } else if src.is_file() {
-                    let _ = fs::copy(src, &dest);
+            let Ok(meta) = fs::symlink_metadata(src) else {
+                continue;
+            };
+            let Some(name) = src.file_name() else {
+                continue;
+            };
+            let is_dir = meta.file_type().is_dir();
+
+            if clip.is_cut {
+                if src.parent() == Some(dest_dir.as_path()) {
+                    continue;
+                }
+                let dest = unique_destination(&dest_dir, name, is_dir, false);
+                if let Err(err) = move_entry(src, &dest) {
+                    eprintln!("folder-lab: could not move {}: {err}", src.display());
+                }
+            } else {
+                let dest = unique_destination(&dest_dir, name, is_dir, true);
+                if let Err(err) = copy_entry(src, &dest) {
+                    eprintln!("folder-lab: could not copy {}: {err}", src.display());
                 }
             }
         }
         if clip.is_cut {
             clip.paths.clear();
+            ui.set_can_paste(false);
         }
         drop(clip);
 
-        apply_directory(&ui, &dest_dir, *show_hidden_clone.borrow(), &folder_calc_gen_clone, &icon_theme_clone);
+        apply_directory(
+            &ui,
+            &dest_dir,
+            *show_hidden_clone.borrow(),
+            &folder_calc_gen_clone,
+            &thumb_gen_clone,
+            &icon_theme_clone,
+        );
+    });
+
+    // ── Rename (F2, CommandBar, ContextMenu) ──────────────────────────────────
+    let ui_weak = ui.as_weak();
+    let rename_clone = rename_target.clone();
+    ui.on_rename(move || {
+        let Some(ui) = ui_weak.upgrade() else { return };
+        if ui.get_browse_state() != BrowseState::Directory {
+            return;
+        }
+        let sel = ui.get_selected_index();
+        if sel < 0 {
+            return;
+        }
+        if let Some(entry) = ui.get_files().row_data(sel as usize) {
+            let path = if !entry.path.is_empty() {
+                PathBuf::from(entry.path.as_str())
+            } else {
+                PathBuf::from(ui.get_current_path().to_string()).join(entry.name.to_string())
+            };
+            *rename_clone.borrow_mut() = Some(path);
+            ui.set_rename_value(entry.name);
+            ui.set_rename_visible(true);
+        }
+    });
+
+    let ui_weak = ui.as_weak();
+    let rename_clone = rename_target.clone();
+    let show_hidden_clone = show_hidden.clone();
+    let folder_calc_gen_clone = folder_calc_gen.clone();
+    let thumb_gen_clone = thumb_gen.clone();
+    let icon_theme_clone = icon_theme.clone();
+    ui.on_commit_rename(move |new_name| {
+        let Some(ui) = ui_weak.upgrade() else { return };
+        let Some(old_path) = rename_clone.borrow_mut().take() else { return };
+        let trimmed = new_name.trim();
+        if trimmed.is_empty() || trimmed == "." || trimmed == ".." || trimmed.contains('/') {
+            return;
+        }
+        let Some(parent) = old_path.parent() else { return };
+        let new_path = parent.join(trimmed);
+        if new_path != old_path {
+            if let Err(err) = fs::rename(&old_path, &new_path) {
+                eprintln!("folder-lab: could not rename {}: {err}", old_path.display());
+            }
+        }
+        let current_str = ui.get_current_path().to_string();
+        if !current_str.is_empty() {
+            apply_directory(
+                &ui,
+                &PathBuf::from(&current_str),
+                *show_hidden_clone.borrow(),
+                &folder_calc_gen_clone,
+                &thumb_gen_clone,
+                &icon_theme_clone,
+            );
+        }
+    });
+
+    // ── Context Menu extras (Archive check, New window, Pin, Terminal, etc.) ─
+    let ui_weak = ui.as_weak();
+    ui.on_prepare_context_menu(move |name| {
+        let Some(ui) = ui_weak.upgrade() else { return };
+        if name.is_empty() {
+            ui.set_context_menu_is_archive(false);
+            return;
+        }
+        let is_arch = is_archive_path(Path::new(name.as_str()));
+        ui.set_context_menu_is_archive(is_arch);
+    });
+
+    let ui_weak = ui.as_weak();
+    ui.on_open_new_window(move || {
+        let Some(ui) = ui_weak.upgrade() else { return };
+        let sel = ui.get_selected_index();
+        let target = if sel >= 0 {
+            ui.get_files().row_data(sel as usize).and_then(|e| {
+                if e.is_dir && !e.path.is_empty() {
+                    Some(PathBuf::from(e.path.as_str()))
+                } else {
+                    None
+                }
+            })
+        } else {
+            let cur = ui.get_current_path().to_string();
+            (!cur.is_empty()).then(|| PathBuf::from(cur))
+        };
+        if let Err(err) = xdg::open_new_window(target.as_deref()) {
+            eprintln!("folder-lab: {err}");
+        }
+    });
+
+    let ui_weak = ui.as_weak();
+    let pinned_clone = pinned_paths.clone();
+    ui.on_pin_to_quick_access(move || {
+        let Some(ui) = ui_weak.upgrade() else { return };
+        let sel = ui.get_selected_index();
+        let target = if sel >= 0 {
+            ui.get_files().row_data(sel as usize).and_then(|e| {
+                if e.is_dir && !e.path.is_empty() {
+                    Some(PathBuf::from(e.path.as_str()))
+                } else {
+                    None
+                }
+            })
+        } else {
+            let cur = ui.get_current_path().to_string();
+            (!cur.is_empty()).then(|| PathBuf::from(cur))
+        };
+        let Some(path) = target else { return };
+        let path_str = path.to_string_lossy().into_owned();
+        let mut pins = pinned_clone.borrow_mut();
+        if !pins.iter().any(|p| p == &path_str) {
+            pins.push(path_str);
+            ui.set_pinned_folders(pinned_models_from_paths(&pins));
+            drop(pins);
+            save_from_ui(&ui);
+        }
+    });
+
+    let ui_weak = ui.as_weak();
+    let pinned_clone = pinned_paths.clone();
+    ui.on_unpin_folder(move |path| {
+        let Some(ui) = ui_weak.upgrade() else { return };
+        let path_str = path.to_string();
+        let mut pins = pinned_clone.borrow_mut();
+        let before = pins.len();
+        pins.retain(|p| p != &path_str);
+        if pins.len() != before {
+            ui.set_pinned_folders(pinned_models_from_paths(&pins));
+            drop(pins);
+            save_from_ui(&ui);
+        }
+    });
+
+    let ui_weak = ui.as_weak();
+    ui.on_open_in_terminal(move || {
+        let Some(ui) = ui_weak.upgrade() else { return };
+        let sel = ui.get_selected_index();
+        let target = if sel >= 0 {
+            ui.get_files()
+                .row_data(sel as usize)
+                .filter(|e| e.is_dir && !e.path.is_empty())
+                .map(|e| PathBuf::from(e.path.as_str()))
+        } else {
+            None
+        }
+        .or_else(|| {
+            let cur = ui.get_current_path().to_string();
+            (!cur.is_empty()).then(|| PathBuf::from(cur))
+        })
+        .unwrap_or_else(|| xdg::home_dir().unwrap_or_else(|| PathBuf::from("/")));
+
+        if let Err(err) = xdg::open_in_terminal(&target) {
+            eprintln!("folder-lab: {err}");
+        }
+    });
+
+    let ui_weak = ui.as_weak();
+    let show_hidden_clone = show_hidden.clone();
+    let folder_calc_gen_clone = folder_calc_gen.clone();
+    let thumb_gen_clone = thumb_gen.clone();
+    let icon_theme_clone = icon_theme.clone();
+    ui.on_compress_selected(move || {
+        let Some(ui) = ui_weak.upgrade() else { return };
+        let current_str = ui.get_current_path().to_string();
+        if current_str.is_empty() {
+            return;
+        }
+        let sel = ui.get_selected_index();
+        if sel < 0 {
+            return;
+        }
+        let Some(entry) = ui.get_files().row_data(sel as usize) else { return };
+        let src = PathBuf::from(entry.path.as_str());
+        let dest_dir = PathBuf::from(&current_str);
+        if let Err(err) = compress_entry(&src, &dest_dir) {
+            eprintln!("folder-lab: {err}");
+        }
+        apply_directory(
+            &ui,
+            &dest_dir,
+            *show_hidden_clone.borrow(),
+            &folder_calc_gen_clone,
+            &thumb_gen_clone,
+            &icon_theme_clone,
+        );
+    });
+
+    let ui_weak = ui.as_weak();
+    let show_hidden_clone = show_hidden.clone();
+    let folder_calc_gen_clone = folder_calc_gen.clone();
+    let thumb_gen_clone = thumb_gen.clone();
+    let icon_theme_clone = icon_theme.clone();
+    ui.on_extract_here(move || {
+        let Some(ui) = ui_weak.upgrade() else { return };
+        let current_str = ui.get_current_path().to_string();
+        if current_str.is_empty() {
+            return;
+        }
+        let sel = ui.get_selected_index();
+        if sel < 0 {
+            return;
+        }
+        let Some(entry) = ui.get_files().row_data(sel as usize) else { return };
+        let archive = PathBuf::from(entry.path.as_str());
+        let dest_dir = PathBuf::from(&current_str);
+        if let Err(err) = extract_archive_here(&archive, &dest_dir) {
+            eprintln!("folder-lab: {err}");
+        }
+        apply_directory(
+            &ui,
+            &dest_dir,
+            *show_hidden_clone.borrow(),
+            &folder_calc_gen_clone,
+            &thumb_gen_clone,
+            &icon_theme_clone,
+        );
+    });
+
+    let ui_weak = ui.as_weak();
+    let sys_clip_clone = sys_clipboard.clone();
+    ui.on_copy_path(move || {
+        let Some(ui) = ui_weak.upgrade() else { return };
+        let sel = ui.get_selected_index();
+        let target = if sel >= 0 {
+            ui.get_files()
+                .row_data(sel as usize)
+                .filter(|e| !e.path.is_empty())
+                .map(|e| e.path.to_string())
+        } else {
+            None
+        }
+        .unwrap_or_else(|| ui.get_current_path().to_string());
+        if target.is_empty() {
+            return;
+        }
+        if let Some(cb) = sys_clip_clone.borrow_mut().as_mut() {
+            if let Err(err) = cb.set_text(target) {
+                eprintln!("folder-lab: clipboard error: {err}");
+            }
+        }
+    });
+
+    let ui_weak = ui.as_weak();
+    let show_hidden_clone = show_hidden.clone();
+    let folder_calc_gen_clone = folder_calc_gen.clone();
+    let thumb_gen_clone = thumb_gen.clone();
+    let icon_theme_clone = icon_theme.clone();
+    ui.on_create_shortcut(move || {
+        let Some(ui) = ui_weak.upgrade() else { return };
+        let current_str = ui.get_current_path().to_string();
+        if current_str.is_empty() {
+            return;
+        }
+        let sel = ui.get_selected_index();
+        if sel < 0 {
+            return;
+        }
+        let Some(entry) = ui.get_files().row_data(sel as usize) else { return };
+        let target = PathBuf::from(entry.path.as_str());
+        let dest_dir = PathBuf::from(&current_str);
+        if let Err(err) = create_shortcut(&target, &dest_dir) {
+            eprintln!("folder-lab: could not create shortcut: {err}");
+        }
+        apply_directory(
+            &ui,
+            &dest_dir,
+            *show_hidden_clone.borrow(),
+            &folder_calc_gen_clone,
+            &thumb_gen_clone,
+            &icon_theme_clone,
+        );
+    });
+
+    let ui_weak = ui.as_weak();
+    let prop_clone = properties_target.clone();
+    let icon_theme_clone = icon_theme.clone();
+    ui.on_open_properties(move || {
+        let Some(ui) = ui_weak.upgrade() else { return };
+        let sel = ui.get_selected_index();
+        if ui.get_browse_state() == BrowseState::Home && sel >= 0 {
+            if let Some(disk) = ui.get_disks().row_data(sel as usize) {
+                let d = get_disk_details(&disk);
+                *prop_clone.borrow_mut() = None;
+                ui.set_properties_data(ItemProperties {
+                    name: d.name,
+                    path: d.location,
+                    file_type: d.file_type,
+                    size: format!("{} free of {}", d.free_space, d.total_space).into(),
+                    date_modified: "-".into(),
+                    owner: "-".into(),
+                    group: "-".into(),
+                    octal_mode: "".into(),
+                    owner_r: false,
+                    owner_w: false,
+                    owner_x: false,
+                    group_r: false,
+                    group_w: false,
+                    group_x: false,
+                    other_r: false,
+                    other_w: false,
+                    other_x: false,
+                    can_chmod: false,
+                    icon: d.icon,
+                });
+                ui.set_properties_visible(true);
+            }
+            return;
+        }
+
+        let target = if sel >= 0 {
+            ui.get_files()
+                .row_data(sel as usize)
+                .filter(|e| !e.path.is_empty())
+                .map(|e| PathBuf::from(e.path.as_str()))
+        } else {
+            let cur = ui.get_current_path().to_string();
+            (!cur.is_empty()).then(|| PathBuf::from(cur))
+        };
+        let Some(path) = target else { return };
+        let details = get_file_details(&path, &icon_theme_clone);
+        let perms = get_permissions(&path).ok();
+        let (owner, group, octal, or, ow, ox, gr, gw, gx, tr, tw, tx, can_chmod, mode) =
+            if let Some(p) = perms {
+                (
+                    p.owner.clone(),
+                    p.group.clone(),
+                    p.octal_string(),
+                    p.owner_r,
+                    p.owner_w,
+                    p.owner_x,
+                    p.group_r,
+                    p.group_w,
+                    p.group_x,
+                    p.other_r,
+                    p.other_w,
+                    p.other_x,
+                    true,
+                    p.mode,
+                )
+            } else {
+                (
+                    "-".into(),
+                    "-".into(),
+                    "".into(),
+                    false,
+                    false,
+                    false,
+                    false,
+                    false,
+                    false,
+                    false,
+                    false,
+                    false,
+                    false,
+                    0,
+                )
+            };
+        *prop_clone.borrow_mut() = can_chmod.then_some((path.clone(), mode));
+        ui.set_properties_data(ItemProperties {
+            name: details.name,
+            path: path.to_string_lossy().into_owned().into(),
+            file_type: xdg::mime_description(&xdg::mime_for_path(&path)).into(),
+            size: details.size,
+            date_modified: details.date_modified,
+            owner: owner.into(),
+            group: group.into(),
+            octal_mode: octal.into(),
+            owner_r: or,
+            owner_w: ow,
+            owner_x: ox,
+            group_r: gr,
+            group_w: gw,
+            group_x: gx,
+            other_r: tr,
+            other_w: tw,
+            other_x: tx,
+            can_chmod,
+            icon: details.icon,
+        });
+        ui.set_properties_visible(true);
+    });
+
+    let ui_weak = ui.as_weak();
+    let prop_clone = properties_target.clone();
+    ui.on_apply_properties_permissions(move |or, ow, ox, gr, gw, gx, tr, tw, tx| {
+        let Some(ui) = ui_weak.upgrade() else { return };
+        let mut guard = prop_clone.borrow_mut();
+        let Some((path, existing_mode)) = guard.as_mut() else { return };
+        let new_mode = PermissionsInfo::from_flags(
+            or,
+            ow,
+            ox,
+            gr,
+            gw,
+            gx,
+            tr,
+            tw,
+            tx,
+            *existing_mode,
+        );
+        if let Err(err) = set_permissions_mode(path, new_mode) {
+            eprintln!("folder-lab: chmod failed: {err}");
+            return;
+        }
+        *existing_mode = new_mode;
+        let mut props = ui.get_properties_data();
+        props.octal_mode = format!("{:03o}", new_mode & 0o777).into();
+        ui.set_properties_data(props);
+    });
+
+    let ui_weak = ui.as_weak();
+    let nav_clone = nav.clone();
+    let show_hidden_clone = show_hidden.clone();
+    let folder_calc_gen_clone = folder_calc_gen.clone();
+    let thumb_gen_clone = thumb_gen.clone();
+    let icon_theme_clone = icon_theme.clone();
+    ui.on_open_item_location(move || {
+        let Some(ui) = ui_weak.upgrade() else { return };
+        let sel = ui.get_selected_index();
+        if sel < 0 {
+            return;
+        }
+        let Some(entry) = ui.get_files().row_data(sel as usize) else { return };
+        let item_path = PathBuf::from(entry.path.as_str());
+        let Some(parent) = item_path.parent() else { return };
+        let resolved = parent.canonicalize().unwrap_or_else(|_| parent.to_path_buf());
+        nav_clone.borrow_mut().push(NavTarget::Directory(resolved.clone()));
+        let nav_ref = nav_clone.borrow();
+        ui.set_can_go_back(nav_ref.can_back());
+        ui.set_can_go_forward(nav_ref.can_forward());
+        drop(nav_ref);
+        apply_directory(
+            &ui,
+            &resolved,
+            *show_hidden_clone.borrow(),
+            &folder_calc_gen_clone,
+            &thumb_gen_clone,
+            &icon_theme_clone,
+        );
+        let files = ui.get_files();
+        for i in 0..files.row_count() {
+            if let Some(f) = files.row_data(i) {
+                if f.name == entry.name {
+                    ui.set_selected_index(i as i32);
+                    break;
+                }
+            }
+        }
     });
 
     // ── Toggle Hidden files ───────────────────────────────────────────────────
     let ui_weak = ui.as_weak();
     let show_hidden_clone = show_hidden.clone();
     let folder_calc_gen_clone = folder_calc_gen.clone();
+    let thumb_gen_clone = thumb_gen.clone();
     let icon_theme_clone = icon_theme.clone();
     ui.on_toggle_hidden(move || {
         let Some(ui) = ui_weak.upgrade() else { return };
@@ -1132,7 +2346,14 @@ fn main() -> Result<(), slint::PlatformError> {
 
         let current_str = ui.get_current_path().to_string();
         if !current_str.is_empty() {
-            apply_directory(&ui, &PathBuf::from(&current_str), is_hidden, &folder_calc_gen_clone, &icon_theme_clone);
+            apply_directory(
+                &ui,
+                &PathBuf::from(&current_str),
+                is_hidden,
+                &folder_calc_gen_clone,
+                &thumb_gen_clone,
+                &icon_theme_clone,
+            );
         }
     });
 
