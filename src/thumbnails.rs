@@ -265,13 +265,54 @@ fn generate_rgba_thumbnail(path: &Path, max_dim: u32) -> Option<(u32, u32, Vec<u
     let img = image::open(path).ok()?;
     let (ow, oh) = img.dimensions();
     let resized: DynamicImage = if ow > max_dim || oh > max_dim {
-        img.resize(max_dim, max_dim, FilterType::Triangle)
+        img.resize(max_dim, max_dim, FilterType::Lanczos3)
     } else {
         img
     };
     let rgba = resized.to_rgba8();
     let (w, h) = rgba.dimensions();
     Some((w, h, rgba.into_raw(), (ow, oh)))
+}
+
+fn is_video_path(path: &Path) -> bool {
+    let ext = path
+        .extension()
+        .and_then(|e| e.to_str())
+        .map(str::to_ascii_lowercase)
+        .unwrap_or_default();
+    matches!(
+        ext.as_str(),
+        "mp4" | "mkv" | "avi" | "webm" | "mov" | "wmv" | "flv" | "m4v" | "3gp" | "mpg" | "mpeg"
+    )
+}
+
+fn generate_video_thumbnail_with_ffmpeg(path: &Path, max_dim: u32) -> Option<(u32, u32, Vec<u8>)> {
+    if !is_video_path(path) {
+        return None;
+    }
+    let tmp = std::env::temp_dir().join(format!(
+        "folder_lab_vthumb_{}_{}.png",
+        std::process::id(),
+        xdg::now_unix_secs()
+    ));
+    let status = std::process::Command::new("ffmpegthumbnailer")
+        .arg("-i")
+        .arg(path)
+        .arg("-o")
+        .arg(&tmp)
+        .arg("-s")
+        .arg(max_dim.to_string())
+        .status()
+        .ok()?;
+    if !status.success() {
+        let _ = fs::remove_file(&tmp);
+        return None;
+    }
+    let img = image::open(&tmp).ok();
+    let _ = fs::remove_file(&tmp);
+    let rgba = img?.to_rgba8();
+    let (w, h) = rgba.dimensions();
+    Some((w, h, rgba.into_raw()))
 }
 
 pub fn get_or_create_thumbnail_in(
@@ -341,8 +382,86 @@ pub fn get_or_create_thumbnail_in(
 }
 
 /// Returns a cached or newly generated PNG thumbnail path in `$XDG_CACHE_HOME/thumbnails`.
+#[allow(dead_code)]
 pub fn get_or_create_thumbnail(path: &Path, size: ThumbnailSize) -> Option<PathBuf> {
     get_or_create_thumbnail_in(path, size, &thumbnails_root())
+}
+
+/// Finds the highest-resolution cached thumbnail (preferring `large/` 256px over
+/// `normal/` 128px, and generating via `ffmpegthumbnailer` for videos if missing),
+/// then downscales cleanly in software with `Lanczos3` to `target_px` so Slint's
+/// GPU renderer does not produce blocky downscaling artifacts at small icon sizes.
+pub fn load_thumbnail_rgba_for_display_in(
+    path: &Path,
+    target_px: u32,
+    cache_root: &Path,
+) -> Option<(u32, u32, Vec<u8>)> {
+    let target_px = target_px.clamp(24, 256);
+    let meta = fs::metadata(path).ok()?;
+    if !meta.is_file() {
+        return None;
+    }
+    let mtime = meta
+        .modified()
+        .ok()
+        .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
+        .map(|d| d.as_secs() as i64)
+        .unwrap_or(0);
+    let (uri, file_name) = thumbnail_uri_and_name(path);
+
+    let large_path = cache_root.join(ThumbnailSize::Large.dir_name()).join(&file_name);
+    let normal_path = cache_root.join(ThumbnailSize::Normal.dir_name()).join(&file_name);
+
+    let thumb_path = if large_path.is_file() && is_valid_cached_png(&large_path, &uri, mtime) {
+        Some(large_path)
+    } else if is_video_path(path) {
+        if let Some((w, h, rgba)) = generate_video_thumbnail_with_ffmpeg(path, 256) {
+            if write_thumbnail_png(
+                &large_path,
+                w,
+                h,
+                &rgba,
+                &uri,
+                mtime,
+                meta.len(),
+                None,
+            )
+            .is_ok()
+            {
+                Some(large_path)
+            } else {
+                None
+            }
+        } else if normal_path.is_file() && is_valid_cached_png(&normal_path, &uri, mtime) {
+            Some(normal_path)
+        } else {
+            None
+        }
+    } else if normal_path.is_file() && is_valid_cached_png(&normal_path, &uri, mtime) {
+        Some(normal_path)
+    } else {
+        let size = if target_px > 128 {
+            ThumbnailSize::Large
+        } else {
+            ThumbnailSize::Normal
+        };
+        get_or_create_thumbnail_in(path, size, cache_root)
+    }?;
+
+    let img = image::open(&thumb_path).ok()?;
+    let (w, h) = img.dimensions();
+    let final_img = if w > target_px || h > target_px {
+        img.resize(target_px, target_px, FilterType::Lanczos3)
+    } else {
+        img
+    };
+    let rgba = final_img.to_rgba8();
+    let (fw, fh) = rgba.dimensions();
+    Some((fw, fh, rgba.into_raw()))
+}
+
+pub fn load_thumbnail_rgba_for_display(path: &Path, target_px: u32) -> Option<(u32, u32, Vec<u8>)> {
+    load_thumbnail_rgba_for_display_in(path, target_px, &thumbnails_root())
 }
 
 #[cfg(test)]
@@ -409,6 +528,27 @@ mod tests {
         assert!(get_or_create_thumbnail_in(&corrupt, ThumbnailSize::Normal, &cache).is_none());
         let (_, name) = thumbnail_uri_and_name(&corrupt);
         assert!(cache.join("fail").join(FAIL_APP_DIR).join(name).is_file());
+
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn display_thumbnail_downscales_smoothly_to_target_px() {
+        let root = std::env::temp_dir().join(format!("folder_lab_thumb_disp_{}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        let cache = root.join("cache/thumbnails");
+        let src_dir = root.join("pics");
+        fs::create_dir_all(&src_dir).unwrap();
+
+        let src_png = src_dir.join("wide.png");
+        let img = image::RgbaImage::from_fn(400, 200, |x, y| {
+            image::Rgba([(x % 255) as u8, (y % 255) as u8, 128, 255])
+        });
+        img.save(&src_png).unwrap();
+
+        let (w, h, rgba) = load_thumbnail_rgba_for_display_in(&src_png, 48, &cache).unwrap();
+        assert_eq!((w, h), (48, 24));
+        assert_eq!(rgba.len(), (w * h * 4) as usize);
 
         let _ = fs::remove_dir_all(&root);
     }
