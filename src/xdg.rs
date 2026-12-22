@@ -951,6 +951,7 @@ pub fn open_in_terminal(dir: &Path) -> Result<(), String> {
 pub fn open_new_window(dir: Option<&Path>) -> Result<(), String> {
     let exe = env::current_exe().map_err(|err| format!("could not locate current executable: {err}"))?;
     let mut cmd = Command::new(exe);
+    cmd.arg("--new-window");
     if let Some(path) = dir {
         cmd.arg(path);
     }
