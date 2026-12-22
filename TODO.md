@@ -56,14 +56,14 @@ optional polish: other apps, the desktop and the user's session all rely on them
 ### Desktop integration
 
 - [ ] **[XDG Desktop Portal](https://flatpak.github.io/xdg-desktop-portal/)** — implement or consume `org.freedesktop.portal.FileChooser` (OpenFile/SaveFile) and `OpenURI`; read `org.freedesktop.portal.Settings` for color scheme and accent color.
-- [ ] **[Desktop Notifications Specification](https://specifications.freedesktop.org/notification-spec/latest/)** — operation progress/completion notifications with actions such as “Open folder” and “Undo”.
-- [ ] **`org.freedesktop.FileManager1` D-Bus interface** — implement `ShowItems`, `ShowFolders`, `ShowItemProperties` so browsers and other apps can reveal a file in Folder Lab.
-- [ ] **[D-Bus application activation](https://specifications.freedesktop.org/dbus-specification/latest/) (`org.freedesktop.Application`)** — single instance, `Activate`/`Open`/`OpenXdg`, so `xdg-open` and launchers forward paths to the running window.
+- [x] **[Desktop Notifications Specification](https://specifications.freedesktop.org/notification-spec/latest/)** — operation progress/completion notifications with actions such as “Open folder” and “Undo”.
+- [x] **`org.freedesktop.FileManager1` D-Bus interface** — implement `ShowItems`, `ShowFolders`, `ShowItemProperties` so browsers and other apps can reveal a file in Folder Lab.
+- [x] **[D-Bus application activation](https://specifications.freedesktop.org/dbus-specification/latest/) (`org.freedesktop.Application`)** — single instance, `Activate`/`Open`/`OpenXdg`, so `xdg-open` and launchers forward paths to the running window.
 - [ ] **XDG Activation** (focus token / startup notification) when paths are opened in an existing instance.
 - [ ] **Drag-and-drop conventions** — `text/uri-list` payloads, correct copy vs. move semantics, XDND on X11 and the Wayland data device.
 - [ ] **[XDG Autostart](https://specifications.freedesktop.org/autostart-spec/latest/)** — the desktop-icons applet starts with the session.
 - [ ] **UDisks2 + GIO/GVfs + Polkit** (freedesktop ecosystem projects) for removable drive and network mounts.
-- [ ] **AppStream metadata** (`org.freedesktop.appstream`) so the app appears correctly in software centers.
+- [x] **AppStream metadata** (`org.freedesktop.appstream`) so the app appears correctly in software centers.
 
 ### Reference documents
 
