@@ -219,6 +219,8 @@ pub struct Config {
     /// Last continuous inline-icon size (12..48 px) used by the list-like
     /// modes (List / Details / Content).
     pub list_size: u16,
+    pub tabs_enabled: bool,
+    pub thumbnails_enabled: bool,
     pub custom: CustomColors,
     pub pinned_folders: Vec<String>,
 }
@@ -230,6 +232,8 @@ impl Default for Config {
             view_mode: "medium-icons".into(),
             icon_size: 48,
             list_size: 16,
+            tabs_enabled: true,
+            thumbnails_enabled: true,
             custom: CustomColors::default(),
             pinned_folders: Vec::new(),
         }
@@ -304,6 +308,18 @@ impl Config {
                 if let Ok(size) = value.trim().parse::<u16>() {
                     config.list_size = size.clamp(12, 48);
                 }
+            } else if key == "tabs-enabled" {
+                match value.trim().to_ascii_lowercase().as_str() {
+                    "true" | "1" | "yes" => config.tabs_enabled = true,
+                    "false" | "0" | "no" => config.tabs_enabled = false,
+                    _ => {}
+                }
+            } else if key == "thumbnails-enabled" {
+                match value.trim().to_ascii_lowercase().as_str() {
+                    "true" | "1" | "yes" => config.thumbnails_enabled = true,
+                    "false" | "0" | "no" => config.thumbnails_enabled = false,
+                    _ => {}
+                }
             } else if key == "pinned" {
                 let p = value.trim();
                 if !p.is_empty() && !config.pinned_folders.iter().any(|existing| existing == p) {
@@ -319,11 +335,13 @@ impl Config {
 
     fn render(&self) -> String {
         let mut text = format!(
-            "# Folder Lab settings\ntheme = {}\nview-mode = {}\nicon-size = {}\nlist-size = {}\n",
+            "# Folder Lab settings\ntheme = {}\nview-mode = {}\nicon-size = {}\nlist-size = {}\ntabs-enabled = {}\nthumbnails-enabled = {}\n",
             self.theme.as_str(),
             self.view_mode,
             self.icon_size,
-            self.list_size
+            self.list_size,
+            self.tabs_enabled,
+            self.thumbnails_enabled
         );
         for (key, value) in self.custom.pairs() {
             text.push_str(&format!("{key} = {value}\n"));
@@ -469,6 +487,8 @@ mod tests {
     fn render_should_round_trip_pinned_folders() {
         let config = Config {
             pinned_folders: vec!["/home/user/Projects".into(), "/tmp/work".into()],
+            tabs_enabled: false,
+            thumbnails_enabled: false,
             ..Default::default()
         };
         assert_eq!(Config::parse(&config.render()), config);
