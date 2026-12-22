@@ -221,6 +221,9 @@ pub struct Config {
     pub list_size: u16,
     pub tabs_enabled: bool,
     pub thumbnails_enabled: bool,
+    pub sidebar_drives_enabled: bool,
+    pub import_kde_pins: bool,
+    pub import_gnome_pins: bool,
     pub custom: CustomColors,
     pub pinned_folders: Vec<String>,
 }
@@ -234,6 +237,9 @@ impl Default for Config {
             list_size: 16,
             tabs_enabled: true,
             thumbnails_enabled: true,
+            sidebar_drives_enabled: true,
+            import_kde_pins: false,
+            import_gnome_pins: false,
             custom: CustomColors::default(),
             pinned_folders: Vec::new(),
         }
@@ -320,6 +326,24 @@ impl Config {
                     "false" | "0" | "no" => config.thumbnails_enabled = false,
                     _ => {}
                 }
+            } else if key == "sidebar-drives" {
+                match value.trim().to_ascii_lowercase().as_str() {
+                    "true" | "1" | "yes" => config.sidebar_drives_enabled = true,
+                    "false" | "0" | "no" => config.sidebar_drives_enabled = false,
+                    _ => {}
+                }
+            } else if key == "import-kde-pins" {
+                match value.trim().to_ascii_lowercase().as_str() {
+                    "true" | "1" | "yes" => config.import_kde_pins = true,
+                    "false" | "0" | "no" => config.import_kde_pins = false,
+                    _ => {}
+                }
+            } else if key == "import-gnome-pins" {
+                match value.trim().to_ascii_lowercase().as_str() {
+                    "true" | "1" | "yes" => config.import_gnome_pins = true,
+                    "false" | "0" | "no" => config.import_gnome_pins = false,
+                    _ => {}
+                }
             } else if key == "pinned" {
                 let p = value.trim();
                 if !p.is_empty() && !config.pinned_folders.iter().any(|existing| existing == p) {
@@ -335,13 +359,16 @@ impl Config {
 
     fn render(&self) -> String {
         let mut text = format!(
-            "# Folder Lab settings\ntheme = {}\nview-mode = {}\nicon-size = {}\nlist-size = {}\ntabs-enabled = {}\nthumbnails-enabled = {}\n",
+            "# Folder Lab settings\ntheme = {}\nview-mode = {}\nicon-size = {}\nlist-size = {}\ntabs-enabled = {}\nthumbnails-enabled = {}\nsidebar-drives = {}\nimport-kde-pins = {}\nimport-gnome-pins = {}\n",
             self.theme.as_str(),
             self.view_mode,
             self.icon_size,
             self.list_size,
             self.tabs_enabled,
-            self.thumbnails_enabled
+            self.thumbnails_enabled,
+            self.sidebar_drives_enabled,
+            self.import_kde_pins,
+            self.import_gnome_pins
         );
         for (key, value) in self.custom.pairs() {
             text.push_str(&format!("{key} = {value}\n"));
@@ -489,6 +516,9 @@ mod tests {
             pinned_folders: vec!["/home/user/Projects".into(), "/tmp/work".into()],
             tabs_enabled: false,
             thumbnails_enabled: false,
+            sidebar_drives_enabled: false,
+            import_kde_pins: true,
+            import_gnome_pins: true,
             ..Default::default()
         };
         assert_eq!(Config::parse(&config.render()), config);
