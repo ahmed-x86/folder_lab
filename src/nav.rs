@@ -4,6 +4,8 @@ use std::path::PathBuf;
 pub enum NavTarget {
     Home,
     Directory(PathBuf),
+    Trash,
+    Recent,
 }
 
 pub struct NavState {
