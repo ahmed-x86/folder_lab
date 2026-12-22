@@ -8,6 +8,11 @@ license = "MIT"
 [dependencies]
 slint = { version = "=1.18.1", default-features = false, features = ["std", "backend-winit", "renderer-femtovg", "renderer-software", "compat-1-2"] }
 libc = "0.2"
+image = { version = "0.25.10", default-features = false, features = ["png", "jpeg"] }
+png = "0.18.1"
+resvg = "0.48.1"
+xml-rs = "0.8.29"
+arboard = { version = "3.7.0", features = ["wayland-data-control"] }
 
 [build-dependencies]
 slint-build = "=1.18.1"
