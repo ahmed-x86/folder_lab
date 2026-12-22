@@ -1,5 +1,5 @@
 import { Theme, ThemePreference } from "theme.slint";
-import { DiskInfo, FileDetails, FileEntry, BrowseState, ViewMode, SortField, SortOrder } from "types.slint";
+import { DiskInfo, FileDetails, FileEntry, BrowseState, ViewMode, SortField, SortOrder, AppChoice } from "types.slint";
 import { TabsBar } from "sections/tabs-bar.slint";
 import { CommandBar } from "sections/command-bar.slint";
 import { AddressBar } from "sections/address-bar.slint";
@@ -10,9 +10,11 @@ import { StatusBar } from "sections/status-bar.slint";
 import { ThinSeparator } from "components/thin-separator.slint";
 import { SettingsPage } from "sections/settings-page.slint";
 import { ViewMenuOverlay } from "components/view-menu.slint";
+import { ContextMenuOverlay } from "components/context-menu.slint";
+import { OpenWithDialog } from "components/open-with-dialog.slint";
 import { ViewModeUtils } from "view-mode-utils.slint";
 
-export { DiskInfo, FileDetails, FileEntry, BrowseState, ViewMode, SortField, SortOrder, Theme, ThemePreference }
+export { DiskInfo, FileDetails, FileEntry, BrowseState, ViewMode, SortField, SortOrder, AppChoice, Theme, ThemePreference }
 
 export component AppWindow inherits Window {
     title: root.current-path == "" ? "This PC - Folder Lab" : "\{root.current-path} - Folder Lab";
@@ -54,6 +56,22 @@ export component AppWindow inherits Window {
     property <length> view-anchor-x: 0px;
     property <length> view-anchor-y: 0px;
 
+    // Right-click menu state (anchor in window coordinates).
+    in-out property <bool> context-menu-visible: false;
+    property <string> context-menu-file: "";
+    property <bool> context-menu-is-dir: false;
+    property <length> context-menu-x: 0px;
+    property <length> context-menu-y: 0px;
+
+    // "Open with" chooser. Rust fills the app list and MIME label.
+    in-out property <bool> open-with-visible: false;
+    in-out property <string> open-with-file: "";
+    in-out property <string> open-with-mime: "";
+    in-out property <[AppChoice]> open-with-apps;
+    in-out property <string> open-with-selected: "";
+    in-out property <bool> open-with-set-default: false;
+    in-out property <bool> open-with-show-all: false;
+
     // "Show → Hidden items" state, mirrored from the Rust filesystem state.
     in-out property <bool> show-hidden: false;
 
@@ -80,6 +98,11 @@ export component AppWindow inherits Window {
 
     callback theme-selected(ThemePreference);
     callback custom-colors-changed();
+    // File opening and the "Open with" chooser.
+    callback open-path(string);
+    callback open-with(string);
+    callback launch-app(string, bool);
+    callback show-all-requested(bool);
 
     // Navigation callbacks
     callback navigate-to(string);
@@ -245,6 +268,13 @@ export component AppWindow inherits Window {
                     }
                     root.sort-changed(root.sort-field, root.sort-order);
                 }
+                context-menu-requested(name, is-dir, x, y) => {
+                    root.context-menu-file = name;
+                    root.context-menu-is-dir = is-dir;
+                    root.context-menu-x = x;
+                    root.context-menu-y = y;
+                    root.context-menu-visible = true;
+                }
             }
 
             if root.show-details : DetailsPane {
@@ -307,5 +337,49 @@ export component AppWindow inherits Window {
         close-requested => {
             root.view-menu-open = false;
         }
+    }
+
+    // Right-click menu. It is closed before Open / Open With run, so the
+    // chooser is never stacked on top of it.
+    if root.context-menu-visible : ContextMenuOverlay {
+        anchor-x: root.context-menu-x;
+        anchor-y: root.context-menu-y;
+        file-name: root.context-menu-file;
+        is-dir: root.context-menu-is-dir;
+
+        open-requested => {
+            root.context-menu-visible = false;
+            if (root.context-menu-is-dir) {
+                root.navigate-to(root.context-menu-file);
+            } else {
+                root.open-path(root.context-menu-file);
+            }
+        }
+        open-with-requested => {
+            root.context-menu-visible = false;
+            root.open-with(root.context-menu-file);
+        }
+        close-requested => {
+            root.context-menu-visible = false;
+        }
+    }
+
+    // Application chooser, drawn above everything else.
+    if root.open-with-visible : OpenWithDialog {
+        file-name: root.open-with-file;
+        mime-label: root.open-with-mime;
+        apps: root.open-with-apps;
+        selected-id: root.open-with-selected;
+        set-default: root.open-with-set-default;
+        show-all: root.open-with-show-all;
+
+        app-selected(id) => { root.open-with-selected = id; }
+        set-default-toggled => { root.open-with-set-default = !root.open-with-set-default; }
+        show-all-requested(show-all) => { root.show-all-requested(show-all); }
+        accepted => {
+            root.open-with-visible = false;
+            root.launch-app(root.open-with-selected, root.open-with-set-default);
+        }
+        cancelled => { root.open-with-visible = false; }
     }
 }

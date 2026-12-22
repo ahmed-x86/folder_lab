@@ -21,6 +21,14 @@ export struct FileEntry {
     icon: image,
 }
 
+// One application in the "Open with" chooser.
+export struct AppChoice {
+    id: string,
+    name: string,
+    icon: image,
+    is-default: bool,
+}
+
 export struct FileDetails {
     name: string,
     is-dir: bool,

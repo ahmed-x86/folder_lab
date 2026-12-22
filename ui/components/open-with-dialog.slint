@@ -1,0 +1,378 @@
+import { Theme } from "../theme.slint";
+import { AppChoice } from "../types.slint";
+import { Glyph } from "./glyph.slint";
+import { ScrollArea } from "./scroll-area.slint";
+
+// Small square checkbox row used for "Set as default".
+component CheckRow inherits Rectangle {
+    in property <string> label;
+    in property <bool> checked: false;
+    callback clicked();
+
+    height: 26px;
+
+    HorizontalLayout {
+        spacing: 8px;
+
+        Rectangle {
+            width: 14px;
+            height: 14px;
+            border-radius: 3px;
+            border-width: 1px;
+            border-color: root.checked ? Theme.accent : Theme.field-border;
+            background: root.checked ? Theme.accent : transparent;
+
+            if root.checked : Text {
+                text: "✓";
+                width: 14px;
+                height: 14px;
+                font-size: 11px;
+                color: Theme.bg;
+                horizontal-alignment: TextHorizontalAlignment.center;
+                vertical-alignment: TextVerticalAlignment.center;
+            }
+        }
+
+        Text {
+            text: root.label;
+            font-size: 12px;
+            color: Theme.text;
+            vertical-alignment: center;
+            overflow: TextOverflow.elide;
+            horizontal-stretch: 1;
+        }
+    }
+
+    touch := TouchArea {
+        mouse-cursor: MouseCursor.pointer;
+        clicked => { root.clicked(); }
+    }
+}
+
+component DialogButton inherits Rectangle {
+    in property <string> label;
+    in property <bool> primary: false;
+    in property <bool> enabled: true;
+    callback clicked();
+
+    height: 28px;
+    min-width: 84px;
+    border-radius: 4px;
+    border-width: 1px;
+    border-color: Theme.field-border;
+    background: !root.enabled
+        ? Theme.field-bg
+        : (root.primary
+            ? Theme.accent
+            : (touch.has-hover ? Theme.hover : Theme.field-bg));
+
+    HorizontalLayout {
+        alignment: center;
+        padding-left: 12px;
+        padding-right: 12px;
+
+        Text {
+            text: root.label;
+            font-size: 12px;
+            color: !root.enabled
+                ? Theme.text-muted
+                : (root.primary ? Theme.bg : Theme.text);
+            horizontal-alignment: TextHorizontalAlignment.center;
+            vertical-alignment: TextVerticalAlignment.center;
+        }
+    }
+
+    touch := TouchArea {
+        mouse-cursor: root.enabled ? MouseCursor.pointer : MouseCursor.default;
+        clicked => {
+            if (root.enabled) {
+                root.clicked();
+            }
+        }
+    }
+}
+
+component AppTile inherits Rectangle {
+    in property <AppChoice> app;
+    in property <bool> selected: false;
+    callback clicked();
+
+    width: 100px;
+    height: 96px;
+    border-radius: 6px;
+    border-width: 1px;
+    border-color: root.selected ? Theme.accent.with-alpha(0.6) : transparent;
+    background: root.selected
+        ? Theme.selected
+        : (touch.has-hover ? Theme.hover : transparent);
+
+    VerticalLayout {
+        alignment: start;
+        padding: 6px;
+        spacing: 4px;
+
+        HorizontalLayout {
+            alignment: center;
+            Image {
+                source: root.app.icon;
+                width: 40px;
+                height: 40px;
+                image-fit: ImageFit.contain;
+            }
+        }
+
+        Text {
+            text: root.app.name;
+            font-size: 11px;
+            color: Theme.text;
+            horizontal-alignment: TextHorizontalAlignment.center;
+            vertical-alignment: TextVerticalAlignment.top;
+            wrap: word-wrap;
+            max-lines: 2;
+            overflow: TextOverflow.elide;
+        }
+
+        if root.app.is-default : Text {
+            text: "Default";
+            font-size: 9px;
+            color: Theme.accent;
+            horizontal-alignment: TextHorizontalAlignment.center;
+        }
+    }
+
+    touch := TouchArea {
+        mouse-cursor: MouseCursor.pointer;
+        clicked => { root.clicked(); }
+    }
+}
+
+// Application chooser modelled after the classic "Choose Application" dialog:
+// file header, set-as-default checkbox, filter toolbar and an icon grid.
+export component OpenWithDialog inherits Rectangle {
+    in property <string> file-name: "";
+    in property <string> mime-label: "";
+    in property <[AppChoice]> apps;
+    in property <string> selected-id: "";
+    in property <bool> set-default: false;
+    in property <bool> show-all: false;
+
+    callback app-selected(string);
+    callback set-default-toggled();
+    callback show-all-requested(bool);
+    callback accepted();
+    callback cancelled();
+
+    width: 100%;
+    height: 100%;
+    background: #00000066;
+
+    // Clicking the dimmed backdrop cancels the dialog.
+    TouchArea {
+        width: 100%;
+        height: 100%;
+        clicked => { root.cancelled(); }
+    }
+
+    card := Rectangle {
+        width: min(760px, root.width - 40px);
+        height: min(540px, root.height - 40px);
+        x: (root.width - self.width) / 2;
+        y: (root.height - self.height) / 2;
+        border-radius: 8px;
+        border-width: 1px;
+        border-color: Theme.field-border;
+        background: Theme.bg;
+        drop-shadow-blur: 24px;
+        drop-shadow-color: #00000088;
+        drop-shadow-offset-y: 6px;
+
+        // Keep clicks inside the card from reaching the backdrop.
+        TouchArea {
+            width: 100%;
+            height: 100%;
+        }
+
+        // Number of tiles per row and the scroll content height. Tiles are
+        // 100px wide with a 4px gap, plus the 8px padding on both sides.
+        property <int> grid-cols: max(1, floor((card.width - 32px) / 104px));
+        property <int> grid-rows: ceil(root.apps.length / self.grid-cols);
+        property <length> grid-content-h: self.grid-rows * 100px + 12px;
+
+        VerticalLayout {
+            // ── Title bar ───────────────────────────────────────────────
+            HorizontalLayout {
+                height: 38px;
+                padding-left: 14px;
+                padding-right: 8px;
+
+                Text {
+                    text: "Choose Application";
+                    font-size: 13px;
+                    font-weight: 600;
+                    color: Theme.text;
+                    vertical-alignment: center;
+                    horizontal-stretch: 1;
+                }
+
+                close := Rectangle {
+                    width: 26px;
+                    height: 26px;
+                    border-radius: 4px;
+                    background: close-touch.has-hover ? Theme.hover : transparent;
+
+                    Text {
+                        text: "×";
+                        width: 100%;
+                        height: 100%;
+                        font-size: 16px;
+                        color: Theme.text-secondary;
+                        horizontal-alignment: TextHorizontalAlignment.center;
+                        vertical-alignment: TextVerticalAlignment.center;
+                    }
+
+                    close-touch := TouchArea {
+                        mouse-cursor: MouseCursor.pointer;
+                        clicked => { root.cancelled(); }
+                    }
+                }
+            }
+
+            Rectangle { height: 1px; background: Theme.separator; }
+
+            // ── Header: file name ───────────────────────────────────────
+            HorizontalLayout {
+                padding-left: 16px;
+                padding-right: 16px;
+                padding-top: 14px;
+                padding-bottom: 10px;
+                spacing: 12px;
+
+                Image {
+                    source: @image-url("../icons/file.svg");
+                    width: 30px;
+                    height: 30px;
+                    image-fit: ImageFit.contain;
+                }
+
+                Text {
+                    text: "Choose an application to open \"\{root.file-name}\"";
+                    font-size: 13px;
+                    color: Theme.text;
+                    vertical-alignment: center;
+                    wrap: word-wrap;
+                    overflow: TextOverflow.elide;
+                    horizontal-stretch: 1;
+                }
+            }
+
+            // ── Set as default ──────────────────────────────────────────
+            CheckRow {
+                x: 16px;
+                width: parent.width - 32px;
+                label: "Set as default app to open \{root.mime-label} files";
+                checked: root.set-default;
+                clicked => { root.set-default-toggled(); }
+            }
+
+            Rectangle { height: 6px; }
+
+            // ── Toolbar ─────────────────────────────────────────────────
+            HorizontalLayout {
+                padding-left: 16px;
+                padding-right: 16px;
+                spacing: 8px;
+
+                Rectangle {
+                    height: 28px;
+                    horizontal-stretch: 1;
+                    border-radius: 4px;
+                    border-width: 1px;
+                    border-color: Theme.field-border;
+                    background: Theme.field-bg;
+
+                    HorizontalLayout {
+                        padding-left: 8px;
+                        padding-right: 8px;
+                        spacing: 6px;
+
+                        Text {
+                            text: root.mime-label;
+                            font-size: 12px;
+                            color: Theme.text;
+                            vertical-alignment: center;
+                            horizontal-stretch: 1;
+                            overflow: TextOverflow.elide;
+                        }
+
+                        Glyph {
+                            source: @image-url("../icons/chevron-down.svg");
+                            icon-size: 9px;
+                            tint: Theme.text-secondary;
+                        }
+                    }
+                }
+
+                DialogButton {
+                    label: root.show-all ? "Show Only Compatible Apps" : "Show All Installed Applications";
+                    clicked => { root.show-all-requested(!root.show-all); }
+                }
+
+                DialogButton {
+                    label: "Choose Other…";
+                    enabled: false;
+                }
+            }
+
+            Rectangle { height: 8px; }
+
+            // ── Application grid ───────────────────────────────────────
+            ScrollArea {
+                vertical-stretch: 1;
+                content-width: parent.width;
+                content-height: card.grid-content-h;
+
+                FlexboxLayout {
+                    padding: 8px;
+                    spacing: 4px;
+
+                    for app in root.apps : AppTile {
+                        app: app;
+                        selected: app.id == root.selected-id;
+                        clicked => { root.app-selected(app.id); }
+                    }
+                }
+            }
+
+            if root.apps.length == 0 : Text {
+                height: 80px;
+                text: "No applications found.";
+                font-size: 12px;
+                color: Theme.text-muted;
+                horizontal-alignment: TextHorizontalAlignment.center;
+                vertical-alignment: TextVerticalAlignment.center;
+            }
+
+            Rectangle { height: 1px; background: Theme.separator; }
+
+            // ── Footer ─────────────────────────────────────────────────
+            HorizontalLayout {
+                height: 44px;
+                padding-left: 16px;
+                padding-right: 16px;
+                spacing: 8px;
+                alignment: end;
+
+                DialogButton {
+                    label: "OK";
+                    primary: true;
+                    enabled: root.selected-id != "";
+                    clicked => { root.accepted(); }
+                }
+                DialogButton {
+                    label: "Cancel";
+                    clicked => { root.cancelled(); }
+                }
+            }
+        }
+    }
+}

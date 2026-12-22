@@ -18,6 +18,8 @@ export component FileCard inherits Rectangle {
     in property <bool> zoom-enabled: false;
     callback double-clicked();
     callback clicked();
+    // Right click, with the pointer position in window coordinates.
+    callback right-clicked(length, length);
     // Ctrl+Wheel فوق البطاقة: 1 = تكبير، -1 = تصغير.
     callback zoom-requested(int);
 
@@ -150,6 +152,14 @@ export component FileCard inherits Rectangle {
         }
         double-clicked => {
             root.double-clicked();
+        }
+        pointer-event(event) => {
+            if (event.kind == PointerEventKind.up && event.button == PointerEventButton.right) {
+                root.right-clicked(
+                    touch.absolute-position.x + touch.mouse-x,
+                    touch.absolute-position.y + touch.mouse-y
+                );
+            }
         }
         // Ctrl+Wheel = تكبير/تصغير مستمر، وأي عجلة أخرى تُرفض ليصل الحدث
         // إلى الـFlickable الذي يمرّر المحتوى بشكل طبيعي.

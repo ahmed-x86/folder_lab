@@ -4,6 +4,7 @@ mod config;
 mod fs_ops;
 mod icon_theme;
 mod nav;
+mod xdg;
 
 use std::cell::RefCell;
 use std::env;
@@ -440,35 +441,71 @@ fn update_details_for_selection(
 }
 
 fn resolve_special_path(kind: &str) -> PathBuf {
-    let home = env::var("HOME").unwrap_or_else(|_| "/home".to_string());
-    let home_path = PathBuf::from(&home);
     match kind {
-        "desktop" => {
-            let p = home_path.join("Desktop");
-            if p.exists() { p } else { home_path }
+        "desktop" | "downloads" | "documents" | "pictures" | "music" | "videos" => {
+            xdg::user_dir(kind)
         }
-        "downloads" => {
-            let p = home_path.join("Downloads");
-            if p.exists() { p } else { home_path }
-        }
-        "documents" => {
-            let p = home_path.join("Documents");
-            if p.exists() { p } else { home_path }
-        }
-        "pictures" => {
-            let p = home_path.join("Pictures");
-            if p.exists() { p } else { home_path }
-        }
-        "music" => {
-            let p = home_path.join("Music");
-            if p.exists() { p } else { home_path }
-        }
-        "videos" => {
-            let p = home_path.join("Videos");
-            if p.exists() { p } else { home_path }
-        }
-        _ => home_path,
+        _ => xdg::home_dir().unwrap_or_else(|| PathBuf::from("/home")),
     }
+}
+
+/// Loads a desktop entry's icon: an absolute path when the entry uses one,
+/// otherwise a name looked up in the icon theme.
+fn app_icon(icon_theme: &IconTheme, icon_name: &str) -> slint::Image {
+    if icon_name.starts_with('/') {
+        return slint::Image::load_from_path(Path::new(icon_name)).unwrap_or_default();
+    }
+    if !icon_name.is_empty() {
+        if let Some(image) = icon_theme.load_icon(icon_name, 48) {
+            return image;
+        }
+    }
+    icon_theme
+        .load_icon("application-x-executable", 48)
+        .or_else(|| icon_theme.load_icon("folder", 48))
+        .unwrap_or_default()
+}
+
+/// Fills the "Open with" chooser for `path`: MIME label, compatible apps (or
+/// all installed apps) and the default selection.
+fn fill_open_with(ui: &AppWindow, path: &Path, show_all: bool, icon_theme: &IconTheme) {
+    let mime = xdg::mime_for_path(path);
+    let matches = xdg::app_choices(&mime);
+
+    let default_id = matches
+        .iter()
+        .find(|m| m.is_default)
+        .or_else(|| matches.iter().find(|m| m.is_compatible))
+        .map(|m| m.app.id.clone())
+        .unwrap_or_default();
+
+    let choices: Vec<AppChoice> = matches
+        .iter()
+        .filter(|m| show_all || m.is_compatible)
+        .map(|m| AppChoice {
+            id: m.app.id.clone().into(),
+            name: m.app.name.clone().into(),
+            // Loading hundreds of real icons just for the "show all" list
+            // would stall the chooser; handlers keep their real icon.
+            icon: if show_all && !m.is_compatible {
+                app_icon(icon_theme, "")
+            } else {
+                app_icon(icon_theme, &m.app.icon)
+            },
+            is_default: m.is_default,
+        })
+        .collect();
+
+    let file_name = path
+        .file_name()
+        .and_then(|n| n.to_str())
+        .unwrap_or("")
+        .to_string();
+    ui.set_open_with_file(file_name.into());
+    ui.set_open_with_mime(xdg::mime_description(&mime).into());
+    ui.set_open_with_apps(ModelRc::new(VecModel::from(choices)));
+    ui.set_open_with_selected(default_id.into());
+    ui.set_open_with_show_all(show_all);
 }
 
 fn main() -> Result<(), slint::PlatformError> {
@@ -857,6 +894,12 @@ fn main() -> Result<(), slint::PlatformError> {
                     drop(nav_ref);
 
                     apply_directory(&ui, &resolved, *show_hidden_clone.borrow(), &folder_calc_gen_clone, &icon_theme_clone);
+                } else {
+                    let current_str = ui.get_current_path().to_string();
+                    let path = PathBuf::from(&current_str).join(entry.name.to_string());
+                    if let Err(err) = xdg::open_path(&path) {
+                        eprintln!("folder-lab: {err}");
+                    }
                 }
             }
         }
@@ -900,6 +943,73 @@ fn main() -> Result<(), slint::PlatformError> {
     ui.on_list_size_changed(move || {
         let Some(ui) = ui_weak.upgrade() else { return };
         save_from_ui(&ui);
+    });
+
+    // ── Open files / "Open with" chooser ──────────────────────────────────────
+    let ui_weak = ui.as_weak();
+    ui.on_open_path(move |name| {
+        let Some(ui) = ui_weak.upgrade() else { return };
+        let current = ui.get_current_path().to_string();
+        if current.is_empty() {
+            return;
+        }
+        let path = PathBuf::from(current).join(name.to_string());
+        if let Err(err) = xdg::open_path(&path) {
+            eprintln!("folder-lab: {err}");
+        }
+    });
+
+    let open_with_target: Rc<RefCell<Option<PathBuf>>> = Rc::new(RefCell::new(None));
+
+    let ui_weak = ui.as_weak();
+    let icon_theme_clone = icon_theme.clone();
+    let target_clone = open_with_target.clone();
+    ui.on_open_with(move |name| {
+        let Some(ui) = ui_weak.upgrade() else { return };
+        let current = ui.get_current_path().to_string();
+        if current.is_empty() {
+            return;
+        }
+        let path = PathBuf::from(current).join(name.to_string());
+        *target_clone.borrow_mut() = Some(path.clone());
+        fill_open_with(&ui, &path, false, &icon_theme_clone);
+        ui.set_open_with_set_default(false);
+        ui.set_open_with_visible(true);
+    });
+
+    let ui_weak = ui.as_weak();
+    let icon_theme_clone = icon_theme.clone();
+    let target_clone = open_with_target.clone();
+    ui.on_show_all_requested(move |show_all| {
+        let Some(ui) = ui_weak.upgrade() else { return };
+        let Some(path) = target_clone.borrow().clone() else { return };
+        let selected = ui.get_open_with_selected().to_string();
+        fill_open_with(&ui, &path, show_all, &icon_theme_clone);
+        let apps = ui.get_open_with_apps();
+        let still_listed = (0..apps.row_count())
+            .filter_map(|i| apps.row_data(i))
+            .any(|app| app.id == selected.as_str());
+        if still_listed {
+            ui.set_open_with_selected(selected.into());
+        }
+    });
+
+    let target_clone = open_with_target.clone();
+    ui.on_launch_app(move |app_id, set_default| {
+        let Some(path) = target_clone.borrow().clone() else { return };
+        let app_id = app_id.to_string();
+        let Some(app) = xdg::desktop_apps().into_iter().find(|a| a.id == app_id) else {
+            return;
+        };
+        if set_default {
+            let mime = xdg::mime_for_path(&path);
+            if let Err(err) = xdg::set_default_app(&mime, &app_id) {
+                eprintln!("folder-lab: could not set default application: {err}");
+            }
+        }
+        if let Err(err) = xdg::launch_app(&app, &path) {
+            eprintln!("folder-lab: {err}");
+        }
     });
 
     // ── New folder action ─────────────────────────────────────────────────────

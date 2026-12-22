@@ -21,6 +21,8 @@ export component DetailsRow inherits Rectangle {
     in property <length> col-size-w: 90px;
     callback clicked();
     callback double-clicked();
+    // Right click, with the pointer position in window coordinates.
+    callback right-clicked(length, length);
 
     height: root.row-height;
     border-radius: 3px;
@@ -188,5 +190,13 @@ export component DetailsRow inherits Rectangle {
         mouse-cursor: MouseCursor.pointer;
         clicked => { root.clicked(); }
         double-clicked => { root.double-clicked(); }
+        pointer-event(event) => {
+            if (event.kind == PointerEventKind.up && event.button == PointerEventButton.right) {
+                root.right-clicked(
+                    touch.absolute-position.x + touch.mouse-x,
+                    touch.absolute-position.y + touch.mouse-y
+                );
+            }
+        }
     }
 }
