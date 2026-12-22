@@ -98,7 +98,7 @@ optional polish: other apps, the desktop and the user's session all rely on them
 - [ ] Multi-selection (Ctrl/Shift) and rubber-band selection (H+C)
 - [ ] Vim keys (`h/j/k/l`) alongside the arrow keys (H)
 - [ ] `Home`/`End`/`PageUp`/`PageDown`, with `Shift` to extend the selection (H+C)
-- [ ] `Ctrl+A` select all, `Esc` clear selection (C)
+- [x] `Ctrl+A` select all, `Esc` clear selection (C)
 - [x] Type-ahead: typing any letter jumps to the matching item (H+C)
 - [ ] “Type to search” modes: recursive search / enter path / select first match (C)
 - [ ] `Ctrl+Space` preview of the selected item (C)
@@ -108,7 +108,7 @@ optional polish: other apps, the desktop and the user's session all rely on them
 
 ### 3) File operations
 
-- [ ] Multi-item copy/cut/paste in one go (H+C)
+- [x] Multi-item copy/cut/paste in one go (H+C)
 - [x] Open files with the default application (double-click / Enter), with `xdg-open` fallback
 - [ ] Copy to… / Move to… via a folder picker (C)
 - [x] Rename with `F2` (H+C)
