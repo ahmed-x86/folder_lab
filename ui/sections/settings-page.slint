@@ -344,11 +344,17 @@ export component SettingsPage inherits Rectangle {
 
     in-out property <bool> tabs-enabled: true;
     in-out property <bool> thumbnails-enabled: true;
+    in-out property <bool> sidebar-drives-enabled: true;
+    in-out property <bool> import-kde-pins: false;
+    in-out property <bool> import-gnome-pins: false;
 
     callback theme-selected(ThemePreference);
     callback custom-colors-changed();
     callback tabs-enabled-toggled(bool);
     callback thumbnails-enabled-toggled(bool);
+    callback sidebar-drives-toggled(bool);
+    callback import-kde-pins-toggled(bool);
+    callback import-gnome-pins-toggled(bool);
     callback go-back();
 
     // "" = Settings main menu, "theme" = Theme subpage
@@ -457,6 +463,34 @@ export component SettingsPage inherits Rectangle {
                     subtitle: "Show image and SVG thumbnails instead of generic file icons";
                     checked <=> root.thumbnails-enabled;
                     toggled(val) => { root.thumbnails-enabled-toggled(val); }
+                }
+
+                Text {
+                    text: "Sidebar & Pins";
+                    font-size: 14px;
+                    font-weight: 600;
+                    color: Theme.text;
+                }
+
+                SettingsToggleCard {
+                    title: "Show system partitions in sidebar";
+                    subtitle: "Display mounted drives and partitions in the left navigation pane (like KDE Dolphin)";
+                    checked <=> root.sidebar-drives-enabled;
+                    toggled(val) => { root.sidebar-drives-toggled(val); }
+                }
+
+                SettingsToggleCard {
+                    title: "Import KDE Dolphin pins";
+                    subtitle: "Show folders pinned in KDE Places (~/.local/share/user-places.xbel)";
+                    checked <=> root.import-kde-pins;
+                    toggled(val) => { root.import-kde-pins-toggled(val); }
+                }
+
+                SettingsToggleCard {
+                    title: "Import GNOME Files pins";
+                    subtitle: "Show folders bookmarked in GNOME Files / GTK (~/.config/gtk-3.0/bookmarks)";
+                    checked <=> root.import-gnome-pins;
+                    toggled(val) => { root.import-gnome-pins-toggled(val); }
                 }
 
                 SettingsCategoryCard {
