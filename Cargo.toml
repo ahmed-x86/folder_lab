@@ -3,7 +3,7 @@ name = "folder-lab"
 version = "0.1.0"
 edition = "2021"
 description = "A small Windows 10 style Folder Lab window for Linux partitions"
-license = "MIT"
+license = "GPL-3.0-only"
 
 [dependencies]
 slint = { version = "=1.18.1", default-features = false, features = ["std", "backend-winit", "renderer-femtovg", "renderer-software", "compat-1-2"] }
@@ -13,6 +13,7 @@ png = "0.18.1"
 resvg = "0.48.1"
 xml-rs = "0.8.29"
 arboard = { version = "3.7.0", features = ["wayland-data-control"] }
+zbus = "5.19.0"
 
 [build-dependencies]
 slint-build = "=1.18.1"
