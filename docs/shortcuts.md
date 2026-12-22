@@ -11,6 +11,8 @@
 | `Home` / `End` | Jump to the first or last item |
 | `Letter keys` | Type-ahead jump to matching items (cycles through matches) |
 | `Esc` | Clear selection (or close active input/dialog) |
+| `Ctrl + A` | Select all items in the current view |
+| `Ctrl + Click` / `Shift + Click` | Multi-select individual items or a range |
 | `F2` | Rename the selected item |
 | `Ctrl + Shift + N` | Create a new folder |
 | `Ctrl + C` / `Ctrl + X` / `Ctrl + V` | Copy, cut, and paste |
