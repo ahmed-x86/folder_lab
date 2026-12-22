@@ -20,10 +20,13 @@ export component DetailsRow inherits Rectangle {
     in property <length> col-date-w: 160px;
     in property <length> col-type-w: 140px;
     in property <length> col-size-w: 90px;
-    callback clicked();
+    callback clicked(bool, bool);
     callback double-clicked();
     // Right click, with the pointer position in window coordinates.
     callback right-clicked(length, length);
+
+    private property <bool> press-ctrl: false;
+    private property <bool> press-shift: false;
 
     height: root.row-height;
     border-radius: 3px;
@@ -241,9 +244,13 @@ export component DetailsRow inherits Rectangle {
 
     touch := TouchArea {
         mouse-cursor: MouseCursor.pointer;
-        clicked => { root.clicked(); }
+        clicked => { root.clicked(root.press-ctrl, root.press-shift); }
         double-clicked => { root.double-clicked(); }
         pointer-event(event) => {
+            if (event.kind == PointerEventKind.down && event.button == PointerEventButton.left) {
+                root.press-ctrl = event.modifiers.control;
+                root.press-shift = event.modifiers.shift;
+            }
             if (event.kind == PointerEventKind.up && event.button == PointerEventButton.right) {
                 root.right-clicked(
                     touch.absolute-position.x + touch.mouse-x,
