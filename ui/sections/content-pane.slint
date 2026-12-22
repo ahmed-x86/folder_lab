@@ -53,6 +53,10 @@ export component ContentPane inherits Rectangle {
     callback copy();
     callback cut();
     callback paste();
+    callback new-tab();
+    callback close-tab();
+    callback next-tab();
+    callback open-in-new-tab();
     callback toggle-details();
     // Right click on an item (or empty area when name == ""), with window coordinates.
     callback context-menu-requested(string, bool, length, length);
@@ -232,6 +236,22 @@ export component ContentPane inherits Rectangle {
                 }
                 if (ev.text == "d" || ev.text == "D") {
                     root.toggle-details();
+                    return accept;
+                }
+                if (ev.text == "t" || ev.text == "T") {
+                    root.new-tab();
+                    return accept;
+                }
+                if (ev.text == "w" || ev.text == "W") {
+                    root.close-tab();
+                    return accept;
+                }
+                if (ev.text == Key.Tab) {
+                    root.next-tab();
+                    return accept;
+                }
+                if (ev.text == Key.Return) {
+                    root.open-in-new-tab();
                     return accept;
                 }
             }
