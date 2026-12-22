@@ -2,9 +2,11 @@ slint::include_modules!();
 
 mod bookmarks;
 mod config;
+mod dbus_service;
 mod fs_ops;
 mod icon_theme;
 mod nav;
+mod notifications;
 mod recent;
 mod thumbnails;
 mod trash;
@@ -964,6 +966,304 @@ fn apply_nav_target(
     }
 }
 
+fn select_paths_in_ui(
+    ui: &AppWindow,
+    targets: &[PathBuf],
+    folder_calc_gen: &Arc<AtomicU64>,
+    icon_theme: &IconTheme,
+) {
+    if targets.is_empty() {
+        return;
+    }
+    let files = ui.get_files();
+    let Some(vec_model) = files.as_any().downcast_ref::<VecModel<FileEntry>>() else {
+        return;
+    };
+    let mut first_idx = -1i32;
+    for i in 0..vec_model.row_count() {
+        if let Some(mut row) = vec_model.row_data(i) {
+            let matched = targets.iter().any(|target| {
+                Path::new(row.path.as_str()) == target.as_path()
+                    || target
+                        .file_name()
+                        .map(|n| n.to_string_lossy())
+                        .as_deref()
+                        == Some(row.name.as_str())
+            });
+            if row.selected != matched {
+                row.selected = matched;
+                vec_model.set_row_data(i, row);
+            }
+            if matched && first_idx < 0 {
+                first_idx = i as i32;
+            }
+        }
+    }
+    if first_idx >= 0 {
+        ui.set_selected_index(first_idx);
+        sync_selected_count(ui);
+        update_details_for_selection(ui, folder_calc_gen, icon_theme);
+    }
+}
+
+fn open_directory_in_ui(
+    ui: &AppWindow,
+    tab_mgr: &Rc<RefCell<TabManager>>,
+    dir: &Path,
+    new_tab: bool,
+    show_hidden: bool,
+    trash_items: &Rc<RefCell<Vec<trash::TrashItem>>>,
+    recent_items: &Rc<RefCell<Vec<recent::RecentBookmark>>>,
+    folder_calc_gen: &Arc<AtomicU64>,
+    thumb_gen: &Arc<AtomicU64>,
+    icon_theme: &IconTheme,
+    clipboard: &ClipboardState,
+) {
+    let resolved = dir.canonicalize().unwrap_or_else(|_| dir.to_path_buf());
+    let target = NavTarget::Directory(resolved);
+    let mut mgr = tab_mgr.borrow_mut();
+    if new_tab && ui.get_tabs_enabled() {
+        mgr.open_new_tab(target.clone());
+    } else {
+        mgr.push(target.clone());
+    }
+    ui.set_selected_recent_group("".into());
+    mgr.sync_ui(ui);
+    drop(mgr);
+    apply_nav_target(
+        ui,
+        &target,
+        show_hidden,
+        trash_items,
+        recent_items,
+        folder_calc_gen,
+        thumb_gen,
+        icon_theme,
+        clipboard,
+    );
+}
+
+fn parse_cli_args() -> (bool, Vec<PathBuf>) {
+    let mut new_window = false;
+    let mut paths = Vec::new();
+    for arg in env::args().skip(1) {
+        if arg == "--new-window" {
+            new_window = true;
+        } else if !arg.starts_with('-') {
+            if let Some(p) = dbus_service::uri_or_path_to_pathbuf(&arg) {
+                paths.push(p);
+            }
+        }
+    }
+    (new_window, paths)
+}
+
+#[derive(Clone)]
+struct UiContext {
+    tab_mgr: Rc<RefCell<TabManager>>,
+    show_hidden: Rc<RefCell<bool>>,
+    trash_items: Rc<RefCell<Vec<trash::TrashItem>>>,
+    recent_items: Rc<RefCell<Vec<recent::RecentBookmark>>>,
+    folder_calc_gen: Arc<AtomicU64>,
+    thumb_gen: Arc<AtomicU64>,
+    icon_theme: Rc<IconTheme>,
+    clipboard: Rc<RefCell<ClipboardState>>,
+}
+
+thread_local! {
+    static UI_CTX: RefCell<Option<UiContext>> = const { RefCell::new(None) };
+}
+
+fn handle_notification_action(
+    ui: &AppWindow,
+    action: notifications::NotificationAction,
+    ctx: &UiContext,
+) {
+    let show_hidden = *ctx.show_hidden.borrow();
+    let clipboard = ctx.clipboard.borrow();
+    match action {
+        notifications::NotificationAction::OpenFolder(dir) => {
+            open_directory_in_ui(
+                ui,
+                &ctx.tab_mgr,
+                &dir,
+                false,
+                show_hidden,
+                &ctx.trash_items,
+                &ctx.recent_items,
+                &ctx.folder_calc_gen,
+                &ctx.thumb_gen,
+                &ctx.icon_theme,
+                &clipboard,
+            );
+            let _ = ui.show();
+        }
+        notifications::NotificationAction::UndoTrash(paths) => {
+            let mut items = trash::list_trash();
+            items.sort_by(|a, b| b.deletion_timestamp.cmp(&a.deletion_timestamp));
+            let mut restored_any = false;
+            for orig in &paths {
+                if let Some(pos) = items.iter().position(|item| &item.original_path == orig) {
+                    let item = items.remove(pos);
+                    match trash::restore_item(&item) {
+                        Ok(_) => restored_any = true,
+                        Err(err) => eprintln!("folder-lab: undo trash error: {err}"),
+                    }
+                }
+            }
+            if restored_any {
+                refresh_trash_count(ui);
+                let current_target = ctx.tab_mgr.borrow().current().nav.current().clone();
+                if matches!(current_target, NavTarget::Trash | NavTarget::Directory(_)) {
+                    apply_nav_target(
+                        ui,
+                        &current_target,
+                        show_hidden,
+                        &ctx.trash_items,
+                        &ctx.recent_items,
+                        &ctx.folder_calc_gen,
+                        &ctx.thumb_gen,
+                        &ctx.icon_theme,
+                        &clipboard,
+                    );
+                }
+                let _ = ui.show();
+            }
+        }
+    }
+}
+
+fn handle_dbus_command(
+    ui: &AppWindow,
+    cmd: dbus_service::DbusCommand,
+    ctx: &UiContext,
+) {
+    let show_hidden = *ctx.show_hidden.borrow();
+    let clipboard = ctx.clipboard.borrow();
+    match cmd {
+        dbus_service::DbusCommand::Activate => {
+            let _ = ui.show();
+        }
+        dbus_service::DbusCommand::NewWindow => {
+            if let Err(err) = xdg::open_new_window(None) {
+                eprintln!("folder-lab: {err}");
+            }
+        }
+        dbus_service::DbusCommand::OpenPaths(paths) => {
+            for (idx, path) in paths.iter().enumerate() {
+                let open_in_new_tab = ui.get_tabs_enabled() || idx > 0;
+                if path.is_dir() {
+                    open_directory_in_ui(
+                        ui,
+                        &ctx.tab_mgr,
+                        path,
+                        open_in_new_tab,
+                        show_hidden,
+                        &ctx.trash_items,
+                        &ctx.recent_items,
+                        &ctx.folder_calc_gen,
+                        &ctx.thumb_gen,
+                        &ctx.icon_theme,
+                        &clipboard,
+                    );
+                } else if let Some(parent) = path.parent() {
+                    open_directory_in_ui(
+                        ui,
+                        &ctx.tab_mgr,
+                        parent,
+                        open_in_new_tab,
+                        show_hidden,
+                        &ctx.trash_items,
+                        &ctx.recent_items,
+                        &ctx.folder_calc_gen,
+                        &ctx.thumb_gen,
+                        &ctx.icon_theme,
+                        &clipboard,
+                    );
+                    select_paths_in_ui(
+                        ui,
+                        std::slice::from_ref(path),
+                        &ctx.folder_calc_gen,
+                        &ctx.icon_theme,
+                    );
+                }
+            }
+            let _ = ui.show();
+        }
+        dbus_service::DbusCommand::ShowFolders(paths) => {
+            for (idx, path) in paths.iter().enumerate() {
+                let dir = if path.is_dir() {
+                    path.as_path()
+                } else {
+                    path.parent().unwrap_or_else(|| Path::new("/"))
+                };
+                open_directory_in_ui(
+                    ui,
+                    &ctx.tab_mgr,
+                    dir,
+                    ui.get_tabs_enabled() || idx > 0,
+                    show_hidden,
+                    &ctx.trash_items,
+                    &ctx.recent_items,
+                    &ctx.folder_calc_gen,
+                    &ctx.thumb_gen,
+                    &ctx.icon_theme,
+                    &clipboard,
+                );
+            }
+            let _ = ui.show();
+        }
+        dbus_service::DbusCommand::ShowItems(paths) => {
+            if let Some(first) = paths.first() {
+                let dir = first.parent().unwrap_or_else(|| Path::new("/"));
+                open_directory_in_ui(
+                    ui,
+                    &ctx.tab_mgr,
+                    dir,
+                    ui.get_tabs_enabled(),
+                    show_hidden,
+                    &ctx.trash_items,
+                    &ctx.recent_items,
+                    &ctx.folder_calc_gen,
+                    &ctx.thumb_gen,
+                    &ctx.icon_theme,
+                    &clipboard,
+                );
+                select_paths_in_ui(ui, &paths, &ctx.folder_calc_gen, &ctx.icon_theme);
+            }
+            let _ = ui.show();
+        }
+        dbus_service::DbusCommand::ShowItemProperties(paths) => {
+            if let Some(first) = paths.first() {
+                let dir = first.parent().unwrap_or(first.as_path());
+                open_directory_in_ui(
+                    ui,
+                    &ctx.tab_mgr,
+                    dir,
+                    ui.get_tabs_enabled(),
+                    show_hidden,
+                    &ctx.trash_items,
+                    &ctx.recent_items,
+                    &ctx.folder_calc_gen,
+                    &ctx.thumb_gen,
+                    &ctx.icon_theme,
+                    &clipboard,
+                );
+                if first.parent().is_some() {
+                    select_paths_in_ui(
+                        ui,
+                        std::slice::from_ref(first),
+                        &ctx.folder_calc_gen,
+                        &ctx.icon_theme,
+                    );
+                }
+                ui.invoke_open_properties();
+            }
+            let _ = ui.show();
+        }
+    }
+}
+
 fn update_nav_buttons(ui: &AppWindow) {
     let path_str = ui.get_current_path().to_string();
     let can_up = !path_str.is_empty() && {
@@ -1124,6 +1424,11 @@ fn fill_open_with(ui: &AppWindow, path: &Path, show_all: bool, icon_theme: &Icon
 }
 
 fn main() -> Result<(), slint::PlatformError> {
+    let (new_window, cli_paths) = parse_cli_args();
+    if !new_window && dbus_service::try_forward_to_running_instance(&cli_paths) {
+        return Ok(());
+    }
+
     let ui = AppWindow::new()?;
     let icon_theme = Rc::new(IconTheme::new());
 
@@ -1172,17 +1477,18 @@ fn main() -> Result<(), slint::PlatformError> {
     refresh_trash_count(&ui);
 
     // ── CLI Argument & Initial Navigation Target ─────────────────────────────
-    let cli_arg = env::args().nth(1);
-    let initial_target = if let Some(ref path_str) = cli_arg {
-        let path = PathBuf::from(path_str);
+    let (initial_target, initial_select_paths) = if let Some(path) = cli_paths.first() {
         if path.is_dir() {
-            let canonical = path.canonicalize().unwrap_or(path);
-            NavTarget::Directory(canonical)
+            let canonical = path.canonicalize().unwrap_or_else(|_| path.clone());
+            (NavTarget::Directory(canonical), Vec::new())
+        } else if let Some(parent) = path.parent() {
+            let canonical_parent = parent.canonicalize().unwrap_or_else(|_| parent.to_path_buf());
+            (NavTarget::Directory(canonical_parent), vec![path.clone()])
         } else {
-            NavTarget::Home
+            (NavTarget::Home, Vec::new())
         }
     } else {
-        NavTarget::Home
+        (NavTarget::Home, Vec::new())
     };
 
     let show_hidden = Rc::new(RefCell::new(false));
@@ -1211,6 +1517,43 @@ fn main() -> Result<(), slint::PlatformError> {
         &clipboard.borrow(),
     );
     tab_mgr.borrow().sync_ui(&ui);
+    if !initial_select_paths.is_empty() {
+        select_paths_in_ui(&ui, &initial_select_paths, &folder_calc_gen, &icon_theme);
+    }
+
+    // ── Desktop Notifications & D-Bus Activation / FileManager1 Services ───
+    UI_CTX.with(|cell| {
+        *cell.borrow_mut() = Some(UiContext {
+            tab_mgr: tab_mgr.clone(),
+            show_hidden: show_hidden.clone(),
+            trash_items: trash_items.clone(),
+            recent_items: recent_items.clone(),
+            folder_calc_gen: folder_calc_gen.clone(),
+            thumb_gen: thumb_gen.clone(),
+            icon_theme: icon_theme.clone(),
+            clipboard: clipboard.clone(),
+        });
+    });
+
+    let ui_weak_notif = ui.as_weak();
+    let notifier = Rc::new(notifications::Notifier::start(move |action| {
+        let _ = ui_weak_notif.upgrade_in_event_loop(move |ui| {
+            let ctx = UI_CTX.with(|cell| cell.borrow().clone());
+            if let Some(ctx) = ctx {
+                handle_notification_action(&ui, action, &ctx);
+            }
+        });
+    }));
+
+    let ui_weak_dbus = ui.as_weak();
+    dbus_service::start_dbus_services(move |cmd| {
+        let _ = ui_weak_dbus.upgrade_in_event_loop(move |ui| {
+            let ctx = UI_CTX.with(|cell| cell.borrow().clone());
+            if let Some(ctx) = ctx {
+                handle_dbus_command(&ui, cmd, &ctx);
+            }
+        });
+    });
 
     // ── selection-changed & multi-selection ──────────────────────────────────
     let ui_weak = ui.as_weak();
@@ -2100,6 +2443,7 @@ fn main() -> Result<(), slint::PlatformError> {
     let folder_calc_gen_clone = folder_calc_gen.clone();
     let thumb_gen_clone = thumb_gen.clone();
     let icon_theme_clone = icon_theme.clone();
+    let notifier_clone = notifier.clone();
     ui.on_delete(move || {
         let Some(ui) = ui_weak.upgrade() else { return };
         let indices = selected_indices(&ui);
@@ -2110,11 +2454,13 @@ fn main() -> Result<(), slint::PlatformError> {
         match ui.get_browse_state() {
             BrowseState::Directory => {
                 let current_str = ui.get_current_path().to_string();
+                let mut trashed_paths = Vec::new();
                 for idx in indices {
                     if let Some(entry) = files.row_data(idx) {
                         let path = entry_path(&ui, &entry);
-                        if let Err(err) = trash::move_to_trash(&path) {
-                            eprintln!("folder-lab: {err}");
+                        match trash::move_to_trash(&path) {
+                            Ok(_) => trashed_paths.push(path),
+                            Err(err) => eprintln!("folder-lab: {err}"),
                         }
                     }
                 }
@@ -2128,6 +2474,27 @@ fn main() -> Result<(), slint::PlatformError> {
                     &icon_theme_clone,
                     &clip_clone.borrow(),
                 );
+                if !trashed_paths.is_empty() {
+                    let count = trashed_paths.len();
+                    let label = if count == 1 {
+                        trashed_paths[0]
+                            .file_name()
+                            .map(|n| format!("Moved \"{}\" to Trash", n.to_string_lossy()))
+                            .unwrap_or_else(|| "Moved 1 item to Trash".into())
+                    } else {
+                        format!("Moved {count} items to Trash")
+                    };
+                    notifier_clone.notify(notifications::NotificationRequest {
+                        summary: "Moved to Trash".into(),
+                        body: label,
+                        icon: "user-trash".into(),
+                        actions: vec![(
+                            "undo",
+                            "Undo",
+                            notifications::NotificationAction::UndoTrash(trashed_paths),
+                        )],
+                    });
+                }
             }
             BrowseState::Trash => {
                 // Inside Trash, deleting an item always means Full Delete (with confirmation).
@@ -2411,6 +2778,7 @@ fn main() -> Result<(), slint::PlatformError> {
     let folder_calc_gen_clone = folder_calc_gen.clone();
     let thumb_gen_clone = thumb_gen.clone();
     let icon_theme_clone = icon_theme.clone();
+    let notifier_clone = notifier.clone();
     ui.on_paste(move || {
         let Some(ui) = ui_weak.upgrade() else { return };
         let current_str = ui.get_current_path().to_string();
@@ -2451,6 +2819,7 @@ fn main() -> Result<(), slint::PlatformError> {
                 }
             }
         }
+        let was_cut = clip.is_cut;
         if clip.is_cut {
             clip.paths.clear();
             ui.set_can_paste(false);
@@ -2469,31 +2838,19 @@ fn main() -> Result<(), slint::PlatformError> {
 
         // Select all pasted items automatically so they are highlighted.
         if !pasted_dests.is_empty() {
-            let files = ui.get_files();
-            if let Some(vec_model) = files.as_any().downcast_ref::<VecModel<FileEntry>>() {
-                let mut first_idx = -1i32;
-                for i in 0..vec_model.row_count() {
-                    if let Some(mut row) = vec_model.row_data(i) {
-                        let matched = pasted_dests.iter().any(|dest| {
-                            Path::new(row.path.as_str()) == dest.as_path()
-                                || dest.file_name().map(|n| n.to_string_lossy()).as_deref()
-                                    == Some(row.name.as_str())
-                        });
-                        if matched {
-                            row.selected = true;
-                            vec_model.set_row_data(i, row);
-                            if first_idx < 0 {
-                                first_idx = i as i32;
-                            }
-                        }
-                    }
-                }
-                if first_idx >= 0 {
-                    ui.set_selected_index(first_idx);
-                    sync_selected_count(&ui);
-                    update_details_for_selection(&ui, &folder_calc_gen_clone, &icon_theme_clone);
-                }
-            }
+            select_paths_in_ui(&ui, &pasted_dests, &folder_calc_gen_clone, &icon_theme_clone);
+            let count = pasted_dests.len();
+            let verb = if was_cut { "Moved" } else { "Copied" };
+            notifier_clone.notify(notifications::NotificationRequest {
+                summary: format!("{verb} {count} item{}", if count == 1 { "" } else { "s" }),
+                body: format!("Destination: {}", dest_dir.display()),
+                icon: "folder-lab".into(),
+                actions: vec![(
+                    "open",
+                    "Open folder",
+                    notifications::NotificationAction::OpenFolder(dest_dir.clone()),
+                )],
+            });
         }
     });
 
@@ -2661,6 +3018,7 @@ fn main() -> Result<(), slint::PlatformError> {
     let folder_calc_gen_clone = folder_calc_gen.clone();
     let thumb_gen_clone = thumb_gen.clone();
     let icon_theme_clone = icon_theme.clone();
+    let notifier_clone = notifier.clone();
     ui.on_compress_selected(move || {
         let Some(ui) = ui_weak.upgrade() else { return };
         let current_str = ui.get_current_path().to_string();
@@ -2674,8 +3032,20 @@ fn main() -> Result<(), slint::PlatformError> {
         let Some(entry) = ui.get_files().row_data(sel as usize) else { return };
         let src = PathBuf::from(entry.path.as_str());
         let dest_dir = PathBuf::from(&current_str);
-        if let Err(err) = compress_entry(&src, &dest_dir) {
-            eprintln!("folder-lab: {err}");
+        match compress_entry(&src, &dest_dir) {
+            Ok(_) => {
+                notifier_clone.notify(notifications::NotificationRequest {
+                    summary: "Archive created".into(),
+                    body: format!("Created archive for \"{}\"", entry.name),
+                    icon: "package-x-generic".into(),
+                    actions: vec![(
+                        "open",
+                        "Open folder",
+                        notifications::NotificationAction::OpenFolder(dest_dir.clone()),
+                    )],
+                });
+            }
+            Err(err) => eprintln!("folder-lab: {err}"),
         }
         apply_directory(
             &ui,
@@ -2694,6 +3064,7 @@ fn main() -> Result<(), slint::PlatformError> {
     let folder_calc_gen_clone = folder_calc_gen.clone();
     let thumb_gen_clone = thumb_gen.clone();
     let icon_theme_clone = icon_theme.clone();
+    let notifier_clone = notifier.clone();
     ui.on_extract_here(move || {
         let Some(ui) = ui_weak.upgrade() else { return };
         let current_str = ui.get_current_path().to_string();
@@ -2707,8 +3078,20 @@ fn main() -> Result<(), slint::PlatformError> {
         let Some(entry) = ui.get_files().row_data(sel as usize) else { return };
         let archive = PathBuf::from(entry.path.as_str());
         let dest_dir = PathBuf::from(&current_str);
-        if let Err(err) = extract_archive_here(&archive, &dest_dir) {
-            eprintln!("folder-lab: {err}");
+        match extract_archive_here(&archive, &dest_dir) {
+            Ok(_) => {
+                notifier_clone.notify(notifications::NotificationRequest {
+                    summary: "Extraction complete".into(),
+                    body: format!("Extracted \"{}\"", entry.name),
+                    icon: "package-x-generic".into(),
+                    actions: vec![(
+                        "open",
+                        "Open folder",
+                        notifications::NotificationAction::OpenFolder(dest_dir.clone()),
+                    )],
+                });
+            }
+            Err(err) => eprintln!("folder-lab: {err}"),
         }
         apply_directory(
             &ui,
