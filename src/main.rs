@@ -275,6 +275,8 @@ fn save_from_ui(ui: &AppWindow) {
         view_mode: view_mode_key(ui.get_view_mode()).to_string(),
         icon_size,
         list_size,
+        tabs_enabled: ui.get_tabs_enabled(),
+        thumbnails_enabled: ui.get_thumbnails_enabled(),
         custom: custom_from_ui(ui),
         pinned_folders,
     };
@@ -296,6 +298,136 @@ enum PendingConfirm {
 struct ClipboardState {
     paths: Vec<PathBuf>,
     is_cut: bool,
+}
+
+fn sync_clipboard_markers(ui: &AppWindow, clipboard: &ClipboardState) {
+    let files = ui.get_files();
+    let Some(vec_model) = files.as_any().downcast_ref::<VecModel<FileEntry>>() else {
+        return;
+    };
+    let count = vec_model.row_count();
+    for i in 0..count {
+        let Some(mut row) = vec_model.row_data(i) else { continue };
+        let matched = !row.path.is_empty()
+            && clipboard
+                .paths
+                .iter()
+                .any(|p| p.as_os_str() == std::ffi::OsStr::new(row.path.as_str()));
+        let want_cut = matched && clipboard.is_cut;
+        let want_copied = matched && !clipboard.is_cut;
+        if row.is_cut != want_cut || row.is_copied != want_copied {
+            row.is_cut = want_cut;
+            row.is_copied = want_copied;
+            vec_model.set_row_data(i, row);
+        }
+    }
+}
+
+// ─── Tab state management ────────────────────────────────────────────────────
+
+struct TabState {
+    nav: NavState,
+    selected_recent_group: String,
+    selected_index: i32,
+}
+
+impl TabState {
+    fn new(initial: NavTarget) -> Self {
+        Self {
+            nav: NavState::new(initial),
+            selected_recent_group: String::new(),
+            selected_index: -1,
+        }
+    }
+
+    fn title(&self) -> String {
+        match self.nav.current() {
+            NavTarget::Home => "This PC".to_string(),
+            NavTarget::Trash => "Trash".to_string(),
+            NavTarget::Recent => "Recent".to_string(),
+            NavTarget::Directory(p) => p
+                .file_name()
+                .map(|n| n.to_string_lossy().into_owned())
+                .filter(|s| !s.is_empty())
+                .unwrap_or_else(|| p.to_string_lossy().into_owned()),
+        }
+    }
+}
+
+struct TabManager {
+    tabs: Vec<TabState>,
+    active: usize,
+}
+
+impl TabManager {
+    fn new(initial: NavTarget) -> Self {
+        Self {
+            tabs: vec![TabState::new(initial)],
+            active: 0,
+        }
+    }
+
+    fn current(&self) -> &TabState {
+        &self.tabs[self.active]
+    }
+
+    fn current_mut(&mut self) -> &mut TabState {
+        &mut self.tabs[self.active]
+    }
+
+    fn push(&mut self, target: NavTarget) {
+        self.current_mut().nav.push(target);
+    }
+
+    fn go_back(&mut self) -> Option<NavTarget> {
+        self.current_mut().nav.go_back().cloned()
+    }
+
+    fn go_forward(&mut self) -> Option<NavTarget> {
+        self.current_mut().nav.go_forward().cloned()
+    }
+
+    fn open_new_tab(&mut self, target: NavTarget) {
+        self.tabs.push(TabState::new(target));
+        self.active = self.tabs.len() - 1;
+    }
+
+    fn close_tab(&mut self, index: usize) -> Option<NavTarget> {
+        if self.tabs.len() <= 1 || index >= self.tabs.len() {
+            return None;
+        }
+        self.tabs.remove(index);
+        if self.active >= self.tabs.len() {
+            self.active = self.tabs.len() - 1;
+        } else if index < self.active {
+            self.active -= 1;
+        }
+        Some(self.current().nav.current().clone())
+    }
+
+    fn switch_to(&mut self, index: usize) -> Option<NavTarget> {
+        if index >= self.tabs.len() || index == self.active {
+            return None;
+        }
+        self.active = index;
+        Some(self.current().nav.current().clone())
+    }
+
+    fn sync_ui(&self, ui: &AppWindow) {
+        let items: Vec<TabItem> = self
+            .tabs
+            .iter()
+            .enumerate()
+            .map(|(i, t)| TabItem {
+                title: t.title().into(),
+                is_active: i == self.active,
+            })
+            .collect();
+        ui.set_tabs(ModelRc::new(VecModel::from(items)));
+        let nav = &self.current().nav;
+        ui.set_can_go_back(nav.can_back());
+        ui.set_can_go_forward(nav.can_forward());
+    }
 }
 
 // ─── Apply a directory (or home) to the UI ──────────────────────────────────
@@ -370,6 +502,9 @@ fn spawn_thumbnail_loader(
     thumb_gen: &Arc<AtomicU64>,
 ) {
     let gen = thumb_gen.fetch_add(1, Ordering::SeqCst) + 1;
+    if !ui.get_thumbnails_enabled() {
+        return;
+    }
     let size = if ui.get_icon_size() > 128.0 {
         ThumbnailSize::Large
     } else {
@@ -436,12 +571,14 @@ fn apply_directory(
     folder_calc_gen: &Arc<AtomicU64>,
     thumb_gen: &Arc<AtomicU64>,
     icon_theme: &IconTheme,
+    clipboard: &ClipboardState,
 ) {
     let sort_field = ui.get_sort_field();
     let sort_order = ui.get_sort_order();
     let (state, entries) = read_directory(path, show_hidden, sort_field, sort_order, icon_theme);
     spawn_thumbnail_loader(ui, &entries, thumb_gen);
     ui.set_files(ModelRc::new(VecModel::from(entries)));
+    sync_clipboard_markers(ui, clipboard);
     ui.set_browse_state(state);
     ui.set_selected_index(-1);
     ui.set_current_path(path.to_string_lossy().as_ref().into());
@@ -517,6 +654,8 @@ fn apply_trash(
                 date_timestamp: item.deletion_timestamp as i32,
                 file_type: orig_parent.into(),
                 is_hidden: false,
+                is_cut: false,
+                is_copied: false,
                 icon,
             }
         })
@@ -538,6 +677,7 @@ fn apply_recent(
     folder_calc_gen: &Arc<AtomicU64>,
     thumb_gen: &Arc<AtomicU64>,
     icon_theme: &IconTheme,
+    clipboard: &ClipboardState,
 ) {
     let all = recent::load_recent_files();
     let groups: Vec<SharedString> = recent::bookmark_groups(&all)
@@ -615,6 +755,8 @@ fn apply_recent(
             date_timestamp: date_secs as i32,
             file_type: file_type.into(),
             is_hidden: false,
+            is_cut: false,
+            is_copied: false,
             icon,
         });
         filtered.push(bm);
@@ -623,11 +765,47 @@ fn apply_recent(
     *recent_items.borrow_mut() = filtered;
     spawn_thumbnail_loader(ui, &entries, thumb_gen);
     ui.set_files(ModelRc::new(VecModel::from(entries)));
+    sync_clipboard_markers(ui, clipboard);
     ui.set_browse_state(BrowseState::Recent);
     ui.set_selected_index(-1);
     ui.set_current_path(SharedString::from(""));
     update_details_for_selection(ui, folder_calc_gen, icon_theme);
     update_nav_buttons(ui);
+}
+
+#[allow(clippy::too_many_arguments)]
+fn apply_nav_target(
+    ui: &AppWindow,
+    target: &NavTarget,
+    show_hidden: bool,
+    trash_items: &Rc<RefCell<Vec<trash::TrashItem>>>,
+    recent_items: &Rc<RefCell<Vec<recent::RecentBookmark>>>,
+    folder_calc_gen: &Arc<AtomicU64>,
+    thumb_gen: &Arc<AtomicU64>,
+    icon_theme: &IconTheme,
+    clipboard: &ClipboardState,
+) {
+    match target {
+        NavTarget::Home => apply_home(ui, folder_calc_gen, thumb_gen, icon_theme),
+        NavTarget::Directory(path) => apply_directory(
+            ui,
+            path,
+            show_hidden,
+            folder_calc_gen,
+            thumb_gen,
+            icon_theme,
+            clipboard,
+        ),
+        NavTarget::Trash => apply_trash(ui, trash_items, folder_calc_gen, thumb_gen, icon_theme),
+        NavTarget::Recent => apply_recent(
+            ui,
+            recent_items,
+            folder_calc_gen,
+            thumb_gen,
+            icon_theme,
+            clipboard,
+        ),
+    }
 }
 
 fn update_nav_buttons(ui: &AppWindow) {
@@ -829,6 +1007,8 @@ fn main() -> Result<(), slint::PlatformError> {
     ui.set_view_mode(saved_mode);
     ui.set_icon_size(saved_size as f32);
     ui.set_list_size(saved.list_size.clamp(12, 48) as f32);
+    ui.set_tabs_enabled(saved.tabs_enabled);
+    ui.set_thumbnails_enabled(saved.thumbnails_enabled);
     ui.set_pinned_folders(pinned_models_from_paths(&saved.pinned_folders));
 
     // ── CLI Argument & Initial Navigation Target ─────────────────────────────
@@ -852,42 +1032,42 @@ fn main() -> Result<(), slint::PlatformError> {
     let pending_confirm: Rc<RefCell<Option<PendingConfirm>>> = Rc::new(RefCell::new(None));
     let rename_target: Rc<RefCell<Option<PathBuf>>> = Rc::new(RefCell::new(None));
     let properties_target: Rc<RefCell<Option<(PathBuf, u32)>>> = Rc::new(RefCell::new(None));
-    let nav = Rc::new(RefCell::new(NavState::new(initial_target.clone())));
+    let tab_mgr = Rc::new(RefCell::new(TabManager::new(initial_target.clone())));
     let trash_items: Rc<RefCell<Vec<trash::TrashItem>>> = Rc::new(RefCell::new(Vec::new()));
     let recent_items: Rc<RefCell<Vec<recent::RecentBookmark>>> = Rc::new(RefCell::new(Vec::new()));
     let folder_calc_gen = Arc::new(AtomicU64::new(0));
     let thumb_gen = Arc::new(AtomicU64::new(0));
 
     // Apply the initial target to the UI
-    match &initial_target {
-        NavTarget::Home => apply_home(&ui, &folder_calc_gen, &thumb_gen, &icon_theme),
-        NavTarget::Directory(p) => apply_directory(
-            &ui,
-            p,
-            *show_hidden.borrow(),
-            &folder_calc_gen,
-            &thumb_gen,
-            &icon_theme,
-        ),
-        NavTarget::Trash => apply_trash(&ui, &trash_items, &folder_calc_gen, &thumb_gen, &icon_theme),
-        NavTarget::Recent => apply_recent(&ui, &recent_items, &folder_calc_gen, &thumb_gen, &icon_theme),
-    }
-    ui.set_can_go_back(false);
-    ui.set_can_go_forward(false);
+    apply_nav_target(
+        &ui,
+        &initial_target,
+        *show_hidden.borrow(),
+        &trash_items,
+        &recent_items,
+        &folder_calc_gen,
+        &thumb_gen,
+        &icon_theme,
+        &clipboard.borrow(),
+    );
+    tab_mgr.borrow().sync_ui(&ui);
 
     // ── selection-changed ────────────────────────────────────────────────────
     let ui_weak = ui.as_weak();
     let folder_calc_gen_clone = folder_calc_gen.clone();
     let icon_theme_clone = icon_theme.clone();
-    ui.on_selection_changed(move |_sel| {
+    let tab_clone = tab_mgr.clone();
+    ui.on_selection_changed(move |sel| {
         let Some(ui) = ui_weak.upgrade() else { return };
+        tab_clone.borrow_mut().current_mut().selected_index = sel;
         update_details_for_selection(&ui, &folder_calc_gen_clone, &icon_theme_clone);
     });
 
     // ── navigate-to ──────────────────────────────────────────────────────────
     let ui_weak = ui.as_weak();
-    let nav_clone = nav.clone();
+    let tab_clone = tab_mgr.clone();
     let show_hidden_clone = show_hidden.clone();
+    let clip_clone = clipboard.clone();
     let folder_calc_gen_clone = folder_calc_gen.clone();
     let thumb_gen_clone = thumb_gen.clone();
     let icon_theme_clone = icon_theme.clone();
@@ -907,11 +1087,10 @@ fn main() -> Result<(), slint::PlatformError> {
 
         let resolved = target.canonicalize().unwrap_or(target);
 
-        nav_clone.borrow_mut().push(NavTarget::Directory(resolved.clone()));
-        let nav_ref = nav_clone.borrow();
-        ui.set_can_go_back(nav_ref.can_back());
-        ui.set_can_go_forward(nav_ref.can_forward());
-        drop(nav_ref);
+        let mut mgr = tab_clone.borrow_mut();
+        mgr.push(NavTarget::Directory(resolved.clone()));
+        mgr.sync_ui(&ui);
+        drop(mgr);
 
         apply_directory(
             &ui,
@@ -920,13 +1099,15 @@ fn main() -> Result<(), slint::PlatformError> {
             &folder_calc_gen_clone,
             &thumb_gen_clone,
             &icon_theme_clone,
+            &clip_clone.borrow(),
         );
     });
 
     // ── navigate-special (Desktop, Downloads, etc.) ──────────────────────────
     let ui_weak = ui.as_weak();
-    let nav_clone = nav.clone();
+    let tab_clone = tab_mgr.clone();
     let show_hidden_clone = show_hidden.clone();
+    let clip_clone = clipboard.clone();
     let folder_calc_gen_clone = folder_calc_gen.clone();
     let thumb_gen_clone = thumb_gen.clone();
     let icon_theme_clone = icon_theme.clone();
@@ -935,11 +1116,10 @@ fn main() -> Result<(), slint::PlatformError> {
         let target = resolve_special_path(&kind);
         let resolved = target.canonicalize().unwrap_or(target);
 
-        nav_clone.borrow_mut().push(NavTarget::Directory(resolved.clone()));
-        let nav_ref = nav_clone.borrow();
-        ui.set_can_go_back(nav_ref.can_back());
-        ui.set_can_go_forward(nav_ref.can_forward());
-        drop(nav_ref);
+        let mut mgr = tab_clone.borrow_mut();
+        mgr.push(NavTarget::Directory(resolved.clone()));
+        mgr.sync_ui(&ui);
+        drop(mgr);
 
         apply_directory(
             &ui,
@@ -948,63 +1128,70 @@ fn main() -> Result<(), slint::PlatformError> {
             &folder_calc_gen_clone,
             &thumb_gen_clone,
             &icon_theme_clone,
+            &clip_clone.borrow(),
         );
     });
 
     // ── navigate-home (This PC) ──────────────────────────────────────────────
     let ui_weak = ui.as_weak();
-    let nav_clone = nav.clone();
+    let tab_clone = tab_mgr.clone();
     let folder_calc_gen_clone = folder_calc_gen.clone();
     let thumb_gen_clone = thumb_gen.clone();
     let icon_theme_clone = icon_theme.clone();
     ui.on_navigate_home(move || {
         let Some(ui) = ui_weak.upgrade() else { return };
-        nav_clone.borrow_mut().push(NavTarget::Home);
-        let nav_ref = nav_clone.borrow();
-        ui.set_can_go_back(nav_ref.can_back());
-        ui.set_can_go_forward(nav_ref.can_forward());
-        drop(nav_ref);
+        let mut mgr = tab_clone.borrow_mut();
+        mgr.push(NavTarget::Home);
+        mgr.sync_ui(&ui);
+        drop(mgr);
         apply_home(&ui, &folder_calc_gen_clone, &thumb_gen_clone, &icon_theme_clone);
     });
 
     // ── navigate-recent ──────────────────────────────────────────────────────
     let ui_weak = ui.as_weak();
-    let nav_clone = nav.clone();
+    let tab_clone = tab_mgr.clone();
     let recent_clone = recent_items.clone();
+    let clip_clone = clipboard.clone();
     let folder_calc_gen_clone = folder_calc_gen.clone();
     let thumb_gen_clone = thumb_gen.clone();
     let icon_theme_clone = icon_theme.clone();
     ui.on_navigate_recent(move || {
         let Some(ui) = ui_weak.upgrade() else { return };
-        nav_clone.borrow_mut().push(NavTarget::Recent);
-        let nav_ref = nav_clone.borrow();
-        ui.set_can_go_back(nav_ref.can_back());
-        ui.set_can_go_forward(nav_ref.can_forward());
-        drop(nav_ref);
-        apply_recent(&ui, &recent_clone, &folder_calc_gen_clone, &thumb_gen_clone, &icon_theme_clone);
+        let mut mgr = tab_clone.borrow_mut();
+        mgr.push(NavTarget::Recent);
+        mgr.sync_ui(&ui);
+        drop(mgr);
+        apply_recent(
+            &ui,
+            &recent_clone,
+            &folder_calc_gen_clone,
+            &thumb_gen_clone,
+            &icon_theme_clone,
+            &clip_clone.borrow(),
+        );
     });
 
     // ── navigate-trash ───────────────────────────────────────────────────────
     let ui_weak = ui.as_weak();
-    let nav_clone = nav.clone();
+    let tab_clone = tab_mgr.clone();
     let trash_clone = trash_items.clone();
     let folder_calc_gen_clone = folder_calc_gen.clone();
     let thumb_gen_clone = thumb_gen.clone();
     let icon_theme_clone = icon_theme.clone();
     ui.on_navigate_trash(move || {
         let Some(ui) = ui_weak.upgrade() else { return };
-        nav_clone.borrow_mut().push(NavTarget::Trash);
-        let nav_ref = nav_clone.borrow();
-        ui.set_can_go_back(nav_ref.can_back());
-        ui.set_can_go_forward(nav_ref.can_forward());
-        drop(nav_ref);
+        let mut mgr = tab_clone.borrow_mut();
+        mgr.push(NavTarget::Trash);
+        mgr.sync_ui(&ui);
+        drop(mgr);
         apply_trash(&ui, &trash_clone, &folder_calc_gen_clone, &thumb_gen_clone, &icon_theme_clone);
     });
 
     // ── navigate-up ───────────────────────────────────────────────────────────
     let ui_weak = ui.as_weak();
-    let nav_clone = nav.clone();
+    let tab_clone = tab_mgr.clone();
     let show_hidden_clone = show_hidden.clone();
+    let clip_clone = clipboard.clone();
     let folder_calc_gen_clone = folder_calc_gen.clone();
     let thumb_gen_clone = thumb_gen.clone();
     let icon_theme_clone = icon_theme.clone();
@@ -1018,18 +1205,16 @@ fn main() -> Result<(), slint::PlatformError> {
         if let Some(parent) = current.parent() {
             let parent = parent.to_path_buf();
             if parent.as_os_str().is_empty() {
-                nav_clone.borrow_mut().push(NavTarget::Home);
-                let nav_ref = nav_clone.borrow();
-                ui.set_can_go_back(nav_ref.can_back());
-                ui.set_can_go_forward(nav_ref.can_forward());
-                drop(nav_ref);
+                let mut mgr = tab_clone.borrow_mut();
+                mgr.push(NavTarget::Home);
+                mgr.sync_ui(&ui);
+                drop(mgr);
                 apply_home(&ui, &folder_calc_gen_clone, &thumb_gen_clone, &icon_theme_clone);
             } else {
-                nav_clone.borrow_mut().push(NavTarget::Directory(parent.clone()));
-                let nav_ref = nav_clone.borrow();
-                ui.set_can_go_back(nav_ref.can_back());
-                ui.set_can_go_forward(nav_ref.can_forward());
-                drop(nav_ref);
+                let mut mgr = tab_clone.borrow_mut();
+                mgr.push(NavTarget::Directory(parent.clone()));
+                mgr.sync_ui(&ui);
+                drop(mgr);
                 apply_directory(
                     &ui,
                     &parent,
@@ -1037,83 +1222,75 @@ fn main() -> Result<(), slint::PlatformError> {
                     &folder_calc_gen_clone,
                     &thumb_gen_clone,
                     &icon_theme_clone,
+                    &clip_clone.borrow(),
                 );
             }
         } else {
-            nav_clone.borrow_mut().push(NavTarget::Home);
-            let nav_ref = nav_clone.borrow();
-            ui.set_can_go_back(nav_ref.can_back());
-            ui.set_can_go_forward(nav_ref.can_forward());
-            drop(nav_ref);
+            let mut mgr = tab_clone.borrow_mut();
+            mgr.push(NavTarget::Home);
+            mgr.sync_ui(&ui);
+            drop(mgr);
             apply_home(&ui, &folder_calc_gen_clone, &thumb_gen_clone, &icon_theme_clone);
         }
     });
 
     // ── navigate-back ─────────────────────────────────────────────────────────
     let ui_weak = ui.as_weak();
-    let nav_clone = nav.clone();
+    let tab_clone = tab_mgr.clone();
     let show_hidden_clone = show_hidden.clone();
     let trash_clone = trash_items.clone();
     let recent_clone = recent_items.clone();
+    let clip_clone = clipboard.clone();
     let folder_calc_gen_clone = folder_calc_gen.clone();
     let thumb_gen_clone = thumb_gen.clone();
     let icon_theme_clone = icon_theme.clone();
     ui.on_navigate_back(move || {
         let Some(ui) = ui_weak.upgrade() else { return };
-        let mut nav_ref = nav_clone.borrow_mut();
-        if let Some(target) = nav_ref.go_back().cloned() {
-            let can_back = nav_ref.can_back();
-            let can_forward = nav_ref.can_forward();
-            drop(nav_ref);
-            ui.set_can_go_back(can_back);
-            ui.set_can_go_forward(can_forward);
-            match target {
-                NavTarget::Home => apply_home(&ui, &folder_calc_gen_clone, &thumb_gen_clone, &icon_theme_clone),
-                NavTarget::Directory(path) => apply_directory(
-                    &ui,
-                    &path,
-                    *show_hidden_clone.borrow(),
-                    &folder_calc_gen_clone,
-                    &thumb_gen_clone,
-                    &icon_theme_clone,
-                ),
-                NavTarget::Trash => apply_trash(&ui, &trash_clone, &folder_calc_gen_clone, &thumb_gen_clone, &icon_theme_clone),
-                NavTarget::Recent => apply_recent(&ui, &recent_clone, &folder_calc_gen_clone, &thumb_gen_clone, &icon_theme_clone),
-            }
+        let mut mgr = tab_clone.borrow_mut();
+        if let Some(target) = mgr.go_back() {
+            mgr.sync_ui(&ui);
+            drop(mgr);
+            apply_nav_target(
+                &ui,
+                &target,
+                *show_hidden_clone.borrow(),
+                &trash_clone,
+                &recent_clone,
+                &folder_calc_gen_clone,
+                &thumb_gen_clone,
+                &icon_theme_clone,
+                &clip_clone.borrow(),
+            );
         }
     });
 
     // ── navigate-forward ──────────────────────────────────────────────────────
     let ui_weak = ui.as_weak();
-    let nav_clone = nav.clone();
+    let tab_clone = tab_mgr.clone();
     let show_hidden_clone = show_hidden.clone();
     let trash_clone = trash_items.clone();
     let recent_clone = recent_items.clone();
+    let clip_clone = clipboard.clone();
     let folder_calc_gen_clone = folder_calc_gen.clone();
     let thumb_gen_clone = thumb_gen.clone();
     let icon_theme_clone = icon_theme.clone();
     ui.on_navigate_forward(move || {
         let Some(ui) = ui_weak.upgrade() else { return };
-        let mut nav_ref = nav_clone.borrow_mut();
-        if let Some(target) = nav_ref.go_forward().cloned() {
-            let can_back = nav_ref.can_back();
-            let can_forward = nav_ref.can_forward();
-            drop(nav_ref);
-            ui.set_can_go_back(can_back);
-            ui.set_can_go_forward(can_forward);
-            match target {
-                NavTarget::Home => apply_home(&ui, &folder_calc_gen_clone, &thumb_gen_clone, &icon_theme_clone),
-                NavTarget::Directory(path) => apply_directory(
-                    &ui,
-                    &path,
-                    *show_hidden_clone.borrow(),
-                    &folder_calc_gen_clone,
-                    &thumb_gen_clone,
-                    &icon_theme_clone,
-                ),
-                NavTarget::Trash => apply_trash(&ui, &trash_clone, &folder_calc_gen_clone, &thumb_gen_clone, &icon_theme_clone),
-                NavTarget::Recent => apply_recent(&ui, &recent_clone, &folder_calc_gen_clone, &thumb_gen_clone, &icon_theme_clone),
-            }
+        let mut mgr = tab_clone.borrow_mut();
+        if let Some(target) = mgr.go_forward() {
+            mgr.sync_ui(&ui);
+            drop(mgr);
+            apply_nav_target(
+                &ui,
+                &target,
+                *show_hidden_clone.borrow(),
+                &trash_clone,
+                &recent_clone,
+                &folder_calc_gen_clone,
+                &thumb_gen_clone,
+                &icon_theme_clone,
+                &clip_clone.borrow(),
+            );
         }
     });
 
@@ -1122,6 +1299,7 @@ fn main() -> Result<(), slint::PlatformError> {
     let show_hidden_clone = show_hidden.clone();
     let trash_clone = trash_items.clone();
     let recent_clone = recent_items.clone();
+    let clip_clone = clipboard.clone();
     let folder_calc_gen_clone = folder_calc_gen.clone();
     let thumb_gen_clone = thumb_gen.clone();
     let icon_theme_clone = icon_theme.clone();
@@ -1136,7 +1314,14 @@ fn main() -> Result<(), slint::PlatformError> {
                 apply_trash(&ui, &trash_clone, &folder_calc_gen_clone, &thumb_gen_clone, &icon_theme_clone);
             }
             BrowseState::Recent => {
-                apply_recent(&ui, &recent_clone, &folder_calc_gen_clone, &thumb_gen_clone, &icon_theme_clone);
+                apply_recent(
+                    &ui,
+                    &recent_clone,
+                    &folder_calc_gen_clone,
+                    &thumb_gen_clone,
+                    &icon_theme_clone,
+                    &clip_clone.borrow(),
+                );
             }
             BrowseState::Directory | BrowseState::Empty | BrowseState::NoPermission => {
                 let current_str = ui.get_current_path().to_string();
@@ -1152,6 +1337,7 @@ fn main() -> Result<(), slint::PlatformError> {
                         &folder_calc_gen_clone,
                         &thumb_gen_clone,
                         &icon_theme_clone,
+                        &clip_clone.borrow(),
                     );
                 }
             }
@@ -1257,9 +1443,10 @@ fn main() -> Result<(), slint::PlatformError> {
 
     // ── activate-selected (Enter key) ─────────────────────────────────────────
     let ui_weak = ui.as_weak();
-    let nav_clone = nav.clone();
+    let tab_clone = tab_mgr.clone();
     let show_hidden_clone = show_hidden.clone();
     let recent_clone = recent_items.clone();
+    let clip_clone = clipboard.clone();
     let folder_calc_gen_clone = folder_calc_gen.clone();
     let thumb_gen_clone = thumb_gen.clone();
     let icon_theme_clone = icon_theme.clone();
@@ -1276,11 +1463,10 @@ fn main() -> Result<(), slint::PlatformError> {
                 let target = PathBuf::from(disk.mount.to_string());
                 let resolved = target.canonicalize().unwrap_or(target);
 
-                nav_clone.borrow_mut().push(NavTarget::Directory(resolved.clone()));
-                let nav_ref = nav_clone.borrow();
-                ui.set_can_go_back(nav_ref.can_back());
-                ui.set_can_go_forward(nav_ref.can_forward());
-                drop(nav_ref);
+                let mut mgr = tab_clone.borrow_mut();
+                mgr.push(NavTarget::Directory(resolved.clone()));
+                mgr.sync_ui(&ui);
+                drop(mgr);
 
                 apply_directory(
                     &ui,
@@ -1289,6 +1475,7 @@ fn main() -> Result<(), slint::PlatformError> {
                     &folder_calc_gen_clone,
                     &thumb_gen_clone,
                     &icon_theme_clone,
+                    &clip_clone.borrow(),
                 );
             }
             return;
@@ -1304,11 +1491,10 @@ fn main() -> Result<(), slint::PlatformError> {
                 };
                 if entry.is_dir {
                     let resolved = path.canonicalize().unwrap_or(path);
-                    nav_clone.borrow_mut().push(NavTarget::Directory(resolved.clone()));
-                    let nav_ref = nav_clone.borrow();
-                    ui.set_can_go_back(nav_ref.can_back());
-                    ui.set_can_go_forward(nav_ref.can_forward());
-                    drop(nav_ref);
+                    let mut mgr = tab_clone.borrow_mut();
+                    mgr.push(NavTarget::Directory(resolved.clone()));
+                    mgr.sync_ui(&ui);
+                    drop(mgr);
 
                     apply_directory(
                         &ui,
@@ -1317,6 +1503,7 @@ fn main() -> Result<(), slint::PlatformError> {
                         &folder_calc_gen_clone,
                         &thumb_gen_clone,
                         &icon_theme_clone,
+                        &clip_clone.borrow(),
                     );
                 } else {
                     match xdg::open_path(&path) {
@@ -1324,7 +1511,14 @@ fn main() -> Result<(), slint::PlatformError> {
                             let mime = xdg::mime_for_path(&path);
                             let _ = recent::record_recent_file(&path, &mime, "Folder Lab", "folder-lab %u");
                             if ui.get_browse_state() == BrowseState::Recent {
-                                apply_recent(&ui, &recent_clone, &folder_calc_gen_clone, &thumb_gen_clone, &icon_theme_clone);
+                                apply_recent(
+                                    &ui,
+                                    &recent_clone,
+                                    &folder_calc_gen_clone,
+                                    &thumb_gen_clone,
+                                    &icon_theme_clone,
+                                    &clip_clone.borrow(),
+                                );
                             }
                         }
                         Err(err) => eprintln!("folder-lab: {err}"),
@@ -1409,9 +1603,10 @@ fn main() -> Result<(), slint::PlatformError> {
     };
 
     let ui_weak = ui.as_weak();
-    let nav_clone = nav.clone();
+    let tab_clone = tab_mgr.clone();
     let show_hidden_clone = show_hidden.clone();
     let recent_clone = recent_items.clone();
+    let clip_clone = clipboard.clone();
     let folder_calc_gen_clone = folder_calc_gen.clone();
     let thumb_gen_clone = thumb_gen.clone();
     let icon_theme_clone = icon_theme.clone();
@@ -1420,11 +1615,10 @@ fn main() -> Result<(), slint::PlatformError> {
         let Some(path) = resolve_item_path(&ui, name.as_str()) else { return };
         if path.is_dir() {
             let resolved = path.canonicalize().unwrap_or(path);
-            nav_clone.borrow_mut().push(NavTarget::Directory(resolved.clone()));
-            let nav_ref = nav_clone.borrow();
-            ui.set_can_go_back(nav_ref.can_back());
-            ui.set_can_go_forward(nav_ref.can_forward());
-            drop(nav_ref);
+            let mut mgr = tab_clone.borrow_mut();
+            mgr.push(NavTarget::Directory(resolved.clone()));
+            mgr.sync_ui(&ui);
+            drop(mgr);
             apply_directory(
                 &ui,
                 &resolved,
@@ -1432,6 +1626,7 @@ fn main() -> Result<(), slint::PlatformError> {
                 &folder_calc_gen_clone,
                 &thumb_gen_clone,
                 &icon_theme_clone,
+                &clip_clone.borrow(),
             );
             return;
         }
@@ -1440,7 +1635,14 @@ fn main() -> Result<(), slint::PlatformError> {
                 let mime = xdg::mime_for_path(&path);
                 let _ = recent::record_recent_file(&path, &mime, "Folder Lab", "folder-lab %u");
                 if ui.get_browse_state() == BrowseState::Recent {
-                    apply_recent(&ui, &recent_clone, &folder_calc_gen_clone, &thumb_gen_clone, &icon_theme_clone);
+                    apply_recent(
+                        &ui,
+                        &recent_clone,
+                        &folder_calc_gen_clone,
+                        &thumb_gen_clone,
+                        &icon_theme_clone,
+                        &clip_clone.borrow(),
+                    );
                 }
             }
             Err(err) => eprintln!("folder-lab: {err}"),
@@ -1481,6 +1683,7 @@ fn main() -> Result<(), slint::PlatformError> {
     let ui_weak = ui.as_weak();
     let target_clone = open_with_target.clone();
     let recent_clone = recent_items.clone();
+    let clip_clone = clipboard.clone();
     let folder_calc_gen_clone = folder_calc_gen.clone();
     let thumb_gen_clone = thumb_gen.clone();
     let icon_theme_clone = icon_theme.clone();
@@ -1502,7 +1705,14 @@ fn main() -> Result<(), slint::PlatformError> {
                     let _ = recent::record_recent_file(&path, &mime, &app.name, &app.exec);
                     if let Some(ui) = ui_weak.upgrade() {
                         if ui.get_browse_state() == BrowseState::Recent {
-                            apply_recent(&ui, &recent_clone, &folder_calc_gen_clone, &thumb_gen_clone, &icon_theme_clone);
+                            apply_recent(
+                                &ui,
+                                &recent_clone,
+                                &folder_calc_gen_clone,
+                                &thumb_gen_clone,
+                                &icon_theme_clone,
+                                &clip_clone.borrow(),
+                            );
                         }
                     }
                 }
@@ -1514,6 +1724,7 @@ fn main() -> Result<(), slint::PlatformError> {
     // ── New folder action ─────────────────────────────────────────────────────
     let ui_weak = ui.as_weak();
     let show_hidden_clone = show_hidden.clone();
+    let clip_clone = clipboard.clone();
     let folder_calc_gen_clone = folder_calc_gen.clone();
     let thumb_gen_clone = thumb_gen.clone();
     let icon_theme_clone = icon_theme.clone();
@@ -1538,6 +1749,7 @@ fn main() -> Result<(), slint::PlatformError> {
             &folder_calc_gen_clone,
             &thumb_gen_clone,
             &icon_theme_clone,
+            &clip_clone.borrow(),
         );
     });
 
@@ -1546,6 +1758,7 @@ fn main() -> Result<(), slint::PlatformError> {
     let show_hidden_clone = show_hidden.clone();
     let trash_clone = trash_items.clone();
     let recent_clone = recent_items.clone();
+    let clip_clone = clipboard.clone();
     let folder_calc_gen_clone = folder_calc_gen.clone();
     let thumb_gen_clone = thumb_gen.clone();
     let icon_theme_clone = icon_theme.clone();
@@ -1575,6 +1788,7 @@ fn main() -> Result<(), slint::PlatformError> {
                     &folder_calc_gen_clone,
                     &thumb_gen_clone,
                     &icon_theme_clone,
+                    &clip_clone.borrow(),
                 );
             }
             BrowseState::Trash => {
@@ -1597,7 +1811,14 @@ fn main() -> Result<(), slint::PlatformError> {
                         eprintln!("folder-lab: {err}");
                     }
                 }
-                apply_recent(&ui, &recent_clone, &folder_calc_gen_clone, &thumb_gen_clone, &icon_theme_clone);
+                apply_recent(
+                    &ui,
+                    &recent_clone,
+                    &folder_calc_gen_clone,
+                    &thumb_gen_clone,
+                    &icon_theme_clone,
+                    &clip_clone.borrow(),
+                );
             }
             _ => {}
         }
@@ -1701,6 +1922,7 @@ fn main() -> Result<(), slint::PlatformError> {
     let confirm_clone = pending_confirm.clone();
     let show_hidden_clone = show_hidden.clone();
     let trash_clone = trash_items.clone();
+    let clip_clone = clipboard.clone();
     let folder_calc_gen_clone = folder_calc_gen.clone();
     let thumb_gen_clone = thumb_gen.clone();
     let icon_theme_clone = icon_theme.clone();
@@ -1721,6 +1943,7 @@ fn main() -> Result<(), slint::PlatformError> {
                         &folder_calc_gen_clone,
                         &thumb_gen_clone,
                         &icon_theme_clone,
+                        &clip_clone.borrow(),
                     );
                 }
             }
@@ -1743,20 +1966,31 @@ fn main() -> Result<(), slint::PlatformError> {
 
     // ── Recent actions (Filter by group / Clear) ─────────────────────────────
     let ui_weak = ui.as_weak();
+    let tab_clone = tab_mgr.clone();
     let recent_clone = recent_items.clone();
+    let clip_clone = clipboard.clone();
     let folder_calc_gen_clone = folder_calc_gen.clone();
     let thumb_gen_clone = thumb_gen.clone();
     let icon_theme_clone = icon_theme.clone();
     ui.on_recent_group_selected(move |group| {
         let Some(ui) = ui_weak.upgrade() else { return };
+        tab_clone.borrow_mut().current_mut().selected_recent_group = group.to_string();
         ui.set_selected_recent_group(group);
         if ui.get_browse_state() == BrowseState::Recent {
-            apply_recent(&ui, &recent_clone, &folder_calc_gen_clone, &thumb_gen_clone, &icon_theme_clone);
+            apply_recent(
+                &ui,
+                &recent_clone,
+                &folder_calc_gen_clone,
+                &thumb_gen_clone,
+                &icon_theme_clone,
+                &clip_clone.borrow(),
+            );
         }
     });
 
     let ui_weak = ui.as_weak();
     let recent_clone = recent_items.clone();
+    let clip_clone = clipboard.clone();
     let folder_calc_gen_clone = folder_calc_gen.clone();
     let thumb_gen_clone = thumb_gen.clone();
     let icon_theme_clone = icon_theme.clone();
@@ -1768,7 +2002,14 @@ fn main() -> Result<(), slint::PlatformError> {
             eprintln!("folder-lab: {err}");
         }
         if ui.get_browse_state() == BrowseState::Recent {
-            apply_recent(&ui, &recent_clone, &folder_calc_gen_clone, &thumb_gen_clone, &icon_theme_clone);
+            apply_recent(
+                &ui,
+                &recent_clone,
+                &folder_calc_gen_clone,
+                &thumb_gen_clone,
+                &icon_theme_clone,
+                &clip_clone.borrow(),
+            );
         }
     });
 
@@ -1794,6 +2035,7 @@ fn main() -> Result<(), slint::PlatformError> {
             let mut clip = clip_clone.borrow_mut();
             clip.paths = vec![path];
             clip.is_cut = false;
+            sync_clipboard_markers(&ui, &clip);
             ui.set_can_paste(true);
         }
     });
@@ -1818,6 +2060,7 @@ fn main() -> Result<(), slint::PlatformError> {
             let mut clip = clip_clone.borrow_mut();
             clip.paths = vec![path];
             clip.is_cut = true;
+            sync_clipboard_markers(&ui, &clip);
             ui.set_can_paste(true);
         }
     });
@@ -1840,6 +2083,7 @@ fn main() -> Result<(), slint::PlatformError> {
         if clip.paths.is_empty() {
             return;
         }
+        let mut pasted_dests: Vec<PathBuf> = Vec::new();
         for src in &clip.paths {
             let Ok(meta) = fs::symlink_metadata(src) else {
                 continue;
@@ -1851,16 +2095,19 @@ fn main() -> Result<(), slint::PlatformError> {
 
             if clip.is_cut {
                 if src.parent() == Some(dest_dir.as_path()) {
+                    pasted_dests.push(src.clone());
                     continue;
                 }
                 let dest = unique_destination(&dest_dir, name, is_dir, false);
-                if let Err(err) = move_entry(src, &dest) {
-                    eprintln!("folder-lab: could not move {}: {err}", src.display());
+                match move_entry(src, &dest) {
+                    Ok(()) => pasted_dests.push(dest),
+                    Err(err) => eprintln!("folder-lab: could not move {}: {err}", src.display()),
                 }
             } else {
                 let dest = unique_destination(&dest_dir, name, is_dir, true);
-                if let Err(err) = copy_entry(src, &dest) {
-                    eprintln!("folder-lab: could not copy {}: {err}", src.display());
+                match copy_entry(src, &dest) {
+                    Ok(()) => pasted_dests.push(dest),
+                    Err(err) => eprintln!("folder-lab: could not copy {}: {err}", src.display()),
                 }
             }
         }
@@ -1868,7 +2115,6 @@ fn main() -> Result<(), slint::PlatformError> {
             clip.paths.clear();
             ui.set_can_paste(false);
         }
-        drop(clip);
 
         apply_directory(
             &ui,
@@ -1877,7 +2123,26 @@ fn main() -> Result<(), slint::PlatformError> {
             &folder_calc_gen_clone,
             &thumb_gen_clone,
             &icon_theme_clone,
+            &clip,
         );
+        drop(clip);
+
+        // Select the pasted item automatically so it is highlighted and scrolled into view.
+        if let Some(target_dest) = pasted_dests.first() {
+            let target_name = target_dest.file_name().map(|n| n.to_string_lossy().into_owned());
+            let files = ui.get_files();
+            for i in 0..files.row_count() {
+                if let Some(entry) = files.row_data(i) {
+                    let matches_path = Path::new(entry.path.as_str()) == target_dest.as_path();
+                    let matches_name = target_name.as_deref() == Some(entry.name.as_str());
+                    if matches_path || matches_name {
+                        ui.set_selected_index(i as i32);
+                        update_details_for_selection(&ui, &folder_calc_gen_clone, &icon_theme_clone);
+                        break;
+                    }
+                }
+            }
+        }
     });
 
     // ── Rename (F2, CommandBar, ContextMenu) ──────────────────────────────────
@@ -1907,6 +2172,7 @@ fn main() -> Result<(), slint::PlatformError> {
     let ui_weak = ui.as_weak();
     let rename_clone = rename_target.clone();
     let show_hidden_clone = show_hidden.clone();
+    let clip_clone = clipboard.clone();
     let folder_calc_gen_clone = folder_calc_gen.clone();
     let thumb_gen_clone = thumb_gen.clone();
     let icon_theme_clone = icon_theme.clone();
@@ -1933,6 +2199,7 @@ fn main() -> Result<(), slint::PlatformError> {
                 &folder_calc_gen_clone,
                 &thumb_gen_clone,
                 &icon_theme_clone,
+                &clip_clone.borrow(),
             );
         }
     });
@@ -2038,6 +2305,7 @@ fn main() -> Result<(), slint::PlatformError> {
 
     let ui_weak = ui.as_weak();
     let show_hidden_clone = show_hidden.clone();
+    let clip_clone = clipboard.clone();
     let folder_calc_gen_clone = folder_calc_gen.clone();
     let thumb_gen_clone = thumb_gen.clone();
     let icon_theme_clone = icon_theme.clone();
@@ -2064,11 +2332,13 @@ fn main() -> Result<(), slint::PlatformError> {
             &folder_calc_gen_clone,
             &thumb_gen_clone,
             &icon_theme_clone,
+            &clip_clone.borrow(),
         );
     });
 
     let ui_weak = ui.as_weak();
     let show_hidden_clone = show_hidden.clone();
+    let clip_clone = clipboard.clone();
     let folder_calc_gen_clone = folder_calc_gen.clone();
     let thumb_gen_clone = thumb_gen.clone();
     let icon_theme_clone = icon_theme.clone();
@@ -2095,6 +2365,7 @@ fn main() -> Result<(), slint::PlatformError> {
             &folder_calc_gen_clone,
             &thumb_gen_clone,
             &icon_theme_clone,
+            &clip_clone.borrow(),
         );
     });
 
@@ -2124,6 +2395,7 @@ fn main() -> Result<(), slint::PlatformError> {
 
     let ui_weak = ui.as_weak();
     let show_hidden_clone = show_hidden.clone();
+    let clip_clone = clipboard.clone();
     let folder_calc_gen_clone = folder_calc_gen.clone();
     let thumb_gen_clone = thumb_gen.clone();
     let icon_theme_clone = icon_theme.clone();
@@ -2150,6 +2422,7 @@ fn main() -> Result<(), slint::PlatformError> {
             &folder_calc_gen_clone,
             &thumb_gen_clone,
             &icon_theme_clone,
+            &clip_clone.borrow(),
         );
     });
 
@@ -2291,8 +2564,9 @@ fn main() -> Result<(), slint::PlatformError> {
     });
 
     let ui_weak = ui.as_weak();
-    let nav_clone = nav.clone();
+    let tab_clone = tab_mgr.clone();
     let show_hidden_clone = show_hidden.clone();
+    let clip_clone = clipboard.clone();
     let folder_calc_gen_clone = folder_calc_gen.clone();
     let thumb_gen_clone = thumb_gen.clone();
     let icon_theme_clone = icon_theme.clone();
@@ -2306,11 +2580,10 @@ fn main() -> Result<(), slint::PlatformError> {
         let item_path = PathBuf::from(entry.path.as_str());
         let Some(parent) = item_path.parent() else { return };
         let resolved = parent.canonicalize().unwrap_or_else(|_| parent.to_path_buf());
-        nav_clone.borrow_mut().push(NavTarget::Directory(resolved.clone()));
-        let nav_ref = nav_clone.borrow();
-        ui.set_can_go_back(nav_ref.can_back());
-        ui.set_can_go_forward(nav_ref.can_forward());
-        drop(nav_ref);
+        let mut mgr = tab_clone.borrow_mut();
+        mgr.push(NavTarget::Directory(resolved.clone()));
+        mgr.sync_ui(&ui);
+        drop(mgr);
         apply_directory(
             &ui,
             &resolved,
@@ -2318,6 +2591,7 @@ fn main() -> Result<(), slint::PlatformError> {
             &folder_calc_gen_clone,
             &thumb_gen_clone,
             &icon_theme_clone,
+            &clip_clone.borrow(),
         );
         let files = ui.get_files();
         for i in 0..files.row_count() {
@@ -2330,9 +2604,213 @@ fn main() -> Result<(), slint::PlatformError> {
         }
     });
 
+    // ── Tabs (New / Close / Switch / Open in new tab) ───────────────────────
+    let ui_weak = ui.as_weak();
+    let tab_clone = tab_mgr.clone();
+    let show_hidden_clone = show_hidden.clone();
+    let trash_clone = trash_items.clone();
+    let recent_clone = recent_items.clone();
+    let clip_clone = clipboard.clone();
+    let folder_calc_gen_clone = folder_calc_gen.clone();
+    let thumb_gen_clone = thumb_gen.clone();
+    let icon_theme_clone = icon_theme.clone();
+    ui.on_new_tab(move || {
+        let Some(ui) = ui_weak.upgrade() else { return };
+        if !ui.get_tabs_enabled() {
+            return;
+        }
+        let mut mgr = tab_clone.borrow_mut();
+        let target = NavTarget::Home;
+        mgr.open_new_tab(target.clone());
+        ui.set_selected_recent_group("".into());
+        mgr.sync_ui(&ui);
+        drop(mgr);
+        apply_nav_target(
+            &ui,
+            &target,
+            *show_hidden_clone.borrow(),
+            &trash_clone,
+            &recent_clone,
+            &folder_calc_gen_clone,
+            &thumb_gen_clone,
+            &icon_theme_clone,
+            &clip_clone.borrow(),
+        );
+    });
+
+    let ui_weak = ui.as_weak();
+    let tab_clone = tab_mgr.clone();
+    let show_hidden_clone = show_hidden.clone();
+    let trash_clone = trash_items.clone();
+    let recent_clone = recent_items.clone();
+    let clip_clone = clipboard.clone();
+    let folder_calc_gen_clone = folder_calc_gen.clone();
+    let thumb_gen_clone = thumb_gen.clone();
+    let icon_theme_clone = icon_theme.clone();
+    ui.on_open_in_new_tab(move || {
+        let Some(ui) = ui_weak.upgrade() else { return };
+        if !ui.get_tabs_enabled() {
+            return;
+        }
+        let sel = ui.get_selected_index();
+        let target = if sel >= 0 {
+            match ui.get_browse_state() {
+                BrowseState::Home => ui.get_disks().row_data(sel as usize).map(|d| {
+                    let p = PathBuf::from(d.mount.to_string());
+                    NavTarget::Directory(p.canonicalize().unwrap_or(p))
+                }),
+                BrowseState::Directory | BrowseState::Recent => ui
+                    .get_files()
+                    .row_data(sel as usize)
+                    .filter(|e| e.is_dir && !e.path.is_empty())
+                    .map(|e| {
+                        let p = PathBuf::from(e.path.as_str());
+                        NavTarget::Directory(p.canonicalize().unwrap_or(p))
+                    }),
+                _ => None,
+            }
+        } else {
+            let cur = ui.get_current_path().to_string();
+            (!cur.is_empty()).then(|| NavTarget::Directory(PathBuf::from(cur)))
+        };
+        let Some(target) = target else { return };
+        let mut mgr = tab_clone.borrow_mut();
+        mgr.open_new_tab(target.clone());
+        ui.set_selected_recent_group("".into());
+        mgr.sync_ui(&ui);
+        drop(mgr);
+        apply_nav_target(
+            &ui,
+            &target,
+            *show_hidden_clone.borrow(),
+            &trash_clone,
+            &recent_clone,
+            &folder_calc_gen_clone,
+            &thumb_gen_clone,
+            &icon_theme_clone,
+            &clip_clone.borrow(),
+        );
+    });
+
+    let ui_weak = ui.as_weak();
+    let tab_clone = tab_mgr.clone();
+    let show_hidden_clone = show_hidden.clone();
+    let trash_clone = trash_items.clone();
+    let recent_clone = recent_items.clone();
+    let clip_clone = clipboard.clone();
+    let folder_calc_gen_clone = folder_calc_gen.clone();
+    let thumb_gen_clone = thumb_gen.clone();
+    let icon_theme_clone = icon_theme.clone();
+    ui.on_switch_tab(move |idx| {
+        let Some(ui) = ui_weak.upgrade() else { return };
+        if idx < 0 {
+            return;
+        }
+        let mut mgr = tab_clone.borrow_mut();
+        let Some(target) = mgr.switch_to(idx as usize) else { return };
+        let recent_grp = mgr.current().selected_recent_group.clone();
+        let saved_sel = mgr.current().selected_index;
+        mgr.sync_ui(&ui);
+        drop(mgr);
+
+        ui.set_selected_recent_group(recent_grp.into());
+        apply_nav_target(
+            &ui,
+            &target,
+            *show_hidden_clone.borrow(),
+            &trash_clone,
+            &recent_clone,
+            &folder_calc_gen_clone,
+            &thumb_gen_clone,
+            &icon_theme_clone,
+            &clip_clone.borrow(),
+        );
+        let max_count = if ui.get_browse_state() == BrowseState::Home {
+            ui.get_disks().row_count() as i32
+        } else {
+            ui.get_files().row_count() as i32
+        };
+        if saved_sel >= 0 && saved_sel < max_count {
+            ui.set_selected_index(saved_sel);
+            update_details_for_selection(&ui, &folder_calc_gen_clone, &icon_theme_clone);
+        }
+    });
+
+    let ui_weak = ui.as_weak();
+    let tab_clone = tab_mgr.clone();
+    let show_hidden_clone = show_hidden.clone();
+    let trash_clone = trash_items.clone();
+    let recent_clone = recent_items.clone();
+    let clip_clone = clipboard.clone();
+    let folder_calc_gen_clone = folder_calc_gen.clone();
+    let thumb_gen_clone = thumb_gen.clone();
+    let icon_theme_clone = icon_theme.clone();
+    ui.on_close_tab(move |idx| {
+        let Some(ui) = ui_weak.upgrade() else { return };
+        if idx < 0 {
+            return;
+        }
+        let mut mgr = tab_clone.borrow_mut();
+        let Some(target) = mgr.close_tab(idx as usize) else { return };
+        let recent_grp = mgr.current().selected_recent_group.clone();
+        let saved_sel = mgr.current().selected_index;
+        mgr.sync_ui(&ui);
+        drop(mgr);
+
+        ui.set_selected_recent_group(recent_grp.into());
+        apply_nav_target(
+            &ui,
+            &target,
+            *show_hidden_clone.borrow(),
+            &trash_clone,
+            &recent_clone,
+            &folder_calc_gen_clone,
+            &thumb_gen_clone,
+            &icon_theme_clone,
+            &clip_clone.borrow(),
+        );
+        let max_count = if ui.get_browse_state() == BrowseState::Home {
+            ui.get_disks().row_count() as i32
+        } else {
+            ui.get_files().row_count() as i32
+        };
+        if saved_sel >= 0 && saved_sel < max_count {
+            ui.set_selected_index(saved_sel);
+            update_details_for_selection(&ui, &folder_calc_gen_clone, &icon_theme_clone);
+        }
+    });
+
+    let ui_weak = ui.as_weak();
+    let tab_clone = tab_mgr.clone();
+    ui.on_close_current_tab(move || {
+        let Some(ui) = ui_weak.upgrade() else { return };
+        if !ui.get_tabs_enabled() {
+            return;
+        }
+        let active = tab_clone.borrow().active as i32;
+        ui.invoke_close_tab(active);
+    });
+
+    let ui_weak = ui.as_weak();
+    let tab_clone = tab_mgr.clone();
+    ui.on_next_tab(move || {
+        let Some(ui) = ui_weak.upgrade() else { return };
+        if !ui.get_tabs_enabled() {
+            return;
+        }
+        let (next, len) = {
+            let mgr = tab_clone.borrow();
+            ((mgr.active + 1) % mgr.tabs.len(), mgr.tabs.len())
+        };
+        if len > 1 {
+            ui.invoke_switch_tab(next as i32);
+        }
+    });
+
     // ── Toggle Hidden files ───────────────────────────────────────────────────
     let ui_weak = ui.as_weak();
     let show_hidden_clone = show_hidden.clone();
+    let clip_clone = clipboard.clone();
     let folder_calc_gen_clone = folder_calc_gen.clone();
     let thumb_gen_clone = thumb_gen.clone();
     let icon_theme_clone = icon_theme.clone();
@@ -2353,8 +2831,47 @@ fn main() -> Result<(), slint::PlatformError> {
                 &folder_calc_gen_clone,
                 &thumb_gen_clone,
                 &icon_theme_clone,
+                &clip_clone.borrow(),
             );
         }
+    });
+
+    // ── Settings feature toggles (Tabs / Thumbnails) ──────────────────────────
+    let ui_weak = ui.as_weak();
+    let tab_clone = tab_mgr.clone();
+    ui.on_tabs_enabled_toggled(move |enabled| {
+        let Some(ui) = ui_weak.upgrade() else { return };
+        ui.set_tabs_enabled(enabled);
+        tab_clone.borrow().sync_ui(&ui);
+        save_from_ui(&ui);
+    });
+
+    let ui_weak = ui.as_weak();
+    let tab_clone = tab_mgr.clone();
+    let show_hidden_clone = show_hidden.clone();
+    let trash_clone = trash_items.clone();
+    let recent_clone = recent_items.clone();
+    let clip_clone = clipboard.clone();
+    let folder_calc_gen_clone = folder_calc_gen.clone();
+    let thumb_gen_clone = thumb_gen.clone();
+    let icon_theme_clone = icon_theme.clone();
+    ui.on_thumbnails_enabled_toggled(move |enabled| {
+        let Some(ui) = ui_weak.upgrade() else { return };
+        ui.set_thumbnails_enabled(enabled);
+        save_from_ui(&ui);
+
+        let target = tab_clone.borrow().current().nav.current().clone();
+        apply_nav_target(
+            &ui,
+            &target,
+            *show_hidden_clone.borrow(),
+            &trash_clone,
+            &recent_clone,
+            &folder_calc_gen_clone,
+            &thumb_gen_clone,
+            &icon_theme_clone,
+            &clip_clone.borrow(),
+        );
     });
 
     // ── Theme Selection ───────────────────────────────────────────────────────
@@ -2373,4 +2890,32 @@ fn main() -> Result<(), slint::PlatformError> {
     });
 
     ui.run()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn tab_manager_tracks_independent_history_and_closing() {
+        let mut mgr = TabManager::new(NavTarget::Home);
+        assert_eq!(mgr.tabs.len(), 1);
+        assert_eq!(mgr.current().title(), "This PC");
+
+        mgr.open_new_tab(NavTarget::Directory(PathBuf::from("/tmp")));
+        assert_eq!(mgr.tabs.len(), 2);
+        assert_eq!(mgr.active, 1);
+        assert_eq!(mgr.current().title(), "tmp");
+
+        mgr.push(NavTarget::Trash);
+        assert!(mgr.current().nav.can_back());
+
+        // Switching back to tab 0 keeps its independent history intact.
+        assert_eq!(mgr.switch_to(0), Some(NavTarget::Home));
+        assert!(!mgr.current().nav.can_back());
+
+        assert_eq!(mgr.close_tab(1), Some(NavTarget::Home));
+        assert_eq!(mgr.tabs.len(), 1);
+        assert_eq!(mgr.close_tab(0), None);
+    }
 }
