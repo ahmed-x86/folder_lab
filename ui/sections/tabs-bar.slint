@@ -1,12 +1,23 @@
 import { MenuItem } from "../components/menu-item.slint";
 import { Theme } from "../theme.slint";
-export component TabsBar inherits Rectangle {
-    callback settings-requested();
+import { TabItem } from "../types.slint";
 
-    height: 30px;
+export component TabsBar inherits Rectangle {
+    in property <[TabItem]> tabs: [];
+    in property <bool> tabs-enabled: true;
+
+    callback settings-requested();
+    callback switch-tab(int);
+    callback close-tab(int);
+    callback new-tab();
+
+    height: 32px;
     background: Theme.tabs-bg;
 
     HorizontalLayout {
+        padding-right: 6px;
+        spacing: 2px;
+
         Rectangle {
             width: 48px;
             background: file-touch.has-hover ? #3a68ad : #2b579a;
@@ -49,56 +60,126 @@ export component TabsBar inherits Rectangle {
             }
         }
 
-        Rectangle {
-            width: 64px;
-            background: Theme.bg;
-
-            Text {
-                text: "Home";
-                width: 100%;
-                height: 100%;
-                font-size: 11px;
-                color: Theme.text;
-                horizontal-alignment: center;
-                vertical-alignment: center;
-            }
+        if !root.tabs-enabled : HorizontalLayout {
+            spacing: 0;
 
             Rectangle {
-                y: parent.height - 2px;
-                width: 100%;
-                height: 2px;
-                background: Theme.accent;
+                width: 64px;
+                background: Theme.bg;
+
+                Text {
+                    text: "Home";
+                    width: 100%;
+                    height: 100%;
+                    font-size: 11px;
+                    color: Theme.text;
+                    horizontal-alignment: center;
+                    vertical-alignment: center;
+                }
+
+                Rectangle {
+                    y: parent.height - 2px;
+                    width: 100%;
+                    height: 2px;
+                    background: Theme.accent;
+                }
             }
         }
 
-        Rectangle {
-            width: 60px;
+        if root.tabs-enabled : HorizontalLayout {
+            padding-top: 4px;
+            padding-left: 4px;
+            spacing: 3px;
+            horizontal-stretch: 1;
 
-            Text {
-                text: "Share";
-                width: 100%;
-                height: 100%;
-                font-size: 11px;
-                color: Theme.text-secondary;
-                horizontal-alignment: center;
-                vertical-alignment: center;
+            for tab[i] in root.tabs : Rectangle {
+                min-width: 96px;
+                max-width: 190px;
+                horizontal-stretch: 1;
+                height: 28px;
+                border-top-left-radius: 5px;
+                border-top-right-radius: 5px;
+                background: tab.is-active
+                    ? Theme.bg
+                    : (tab-touch.has-hover ? Theme.hover : transparent);
+
+                tab-touch := TouchArea {
+                    mouse-cursor: MouseCursor.pointer;
+                    clicked => { root.switch-tab(i); }
+                }
+
+                HorizontalLayout {
+                    padding-left: 10px;
+                    padding-right: 6px;
+                    spacing: 6px;
+
+                    Text {
+                        text: tab.title;
+                        font-size: 11px;
+                        font-weight: tab.is-active ? 600 : 400;
+                        color: tab.is-active ? Theme.text : Theme.text-secondary;
+                        vertical-alignment: center;
+                        horizontal-stretch: 1;
+                        overflow: TextOverflow.elide;
+                    }
+
+                    if root.tabs.length > 1 : Rectangle {
+                        width: 16px;
+                        height: 16px;
+                        y: 6px;
+                        border-radius: 3px;
+                        background: close-touch.has-hover ? Theme.hover : transparent;
+
+                        Text {
+                            text: "×";
+                            width: 100%;
+                            height: 100%;
+                            font-size: 12px;
+                            color: Theme.text-secondary;
+                            horizontal-alignment: center;
+                            vertical-alignment: center;
+                        }
+
+                        close-touch := TouchArea {
+                            mouse-cursor: MouseCursor.pointer;
+                            clicked => { root.close-tab(i); }
+                        }
+                    }
+                }
+
+                if tab.is-active : Rectangle {
+                    y: parent.height - 2px;
+                    width: 100%;
+                    height: 2px;
+                    background: Theme.accent;
+                }
             }
-        }
 
-        Rectangle {
-            width: 56px;
+            // "+" New Tab button
+            Rectangle {
+                width: 26px;
+                height: 24px;
+                y: 2px;
+                border-radius: 4px;
+                background: new-touch.has-hover ? Theme.hover : transparent;
 
-            Text {
-                text: "View";
-                width: 100%;
-                height: 100%;
-                font-size: 11px;
-                color: Theme.text-secondary;
-                horizontal-alignment: center;
-                vertical-alignment: center;
+                Text {
+                    text: "+";
+                    width: 100%;
+                    height: 100%;
+                    font-size: 15px;
+                    color: Theme.text-secondary;
+                    horizontal-alignment: center;
+                    vertical-alignment: center;
+                }
+
+                new-touch := TouchArea {
+                    mouse-cursor: MouseCursor.pointer;
+                    clicked => { root.new-tab(); }
+                }
             }
-        }
 
-        Rectangle { }
+            Rectangle { horizontal-stretch: 10; }
+        }
     }
 }
