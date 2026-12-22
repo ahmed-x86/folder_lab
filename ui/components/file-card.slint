@@ -18,11 +18,14 @@ export component FileCard inherits Rectangle {
     // Only the four icon modes react to Ctrl+Wheel.
     in property <bool> zoom-enabled: false;
     callback double-clicked();
-    callback clicked();
+    callback clicked(bool, bool);
     // Right click, with the pointer position in window coordinates.
     callback right-clicked(length, length);
     // Ctrl+Wheel فوق البطاقة: 1 = تكبير، -1 = تصغير.
     callback zoom-requested(int);
+
+    private property <bool> press-ctrl: false;
+    private property <bool> press-shift: false;
 
     width: root.card-width;
     height: root.card-height;
@@ -170,12 +173,16 @@ export component FileCard inherits Rectangle {
     touch := TouchArea {
         mouse-cursor: MouseCursor.pointer;
         clicked => {
-            root.clicked();
+            root.clicked(root.press-ctrl, root.press-shift);
         }
         double-clicked => {
             root.double-clicked();
         }
         pointer-event(event) => {
+            if (event.kind == PointerEventKind.down && event.button == PointerEventButton.left) {
+                root.press-ctrl = event.modifiers.control;
+                root.press-shift = event.modifiers.shift;
+            }
             if (event.kind == PointerEventKind.up && event.button == PointerEventButton.right) {
                 root.right-clicked(
                     touch.absolute-position.x + touch.mouse-x,
