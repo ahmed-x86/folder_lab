@@ -1,0 +1,19 @@
+[Desktop Entry]
+Type=Application
+Name=Folder Lab
+GenericName=File Manager
+Comment=Browse drives, folders, Trash, and recent files on Linux
+Exec=folder-lab %U
+Icon=io.github.ahmed-x86.folder_lab
+Terminal=false
+Categories=System;FileTools;FileManager;
+MimeType=inode/directory;
+Keywords=files;folders;explorer;trash;
+StartupNotify=true
+DBusActivatable=true
+Implements=org.freedesktop.FileManager1
+Actions=new-window;
+
+[Desktop Action new-window]
+Name=Open a New Window
+Exec=folder-lab --new-window

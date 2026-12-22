@@ -1,0 +1,52 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<component type="desktop-application">
+  <id>io.github.ahmed-x86.folder_lab</id>
+  <metadata_license>CC0-1.0</metadata_license>
+  <project_license>GPL-3.0-only</project_license>
+
+  <name>Folder Lab</name>
+  <summary>Fast desktop file manager built with Rust and Slint</summary>
+
+  <developer id="io.github.ahmed-x86">
+    <name>ahmed-x86</name>
+  </developer>
+
+  <description>
+    <p>
+      Folder Lab is a Linux desktop file manager written in Rust with Slint.
+      It displays mounted partitions, supports tabs, multiple view modes,
+      system-themed icons and thumbnails, XDG Trash, recent files, archive
+      compression and extraction, and freedesktop.org D-Bus desktop integration.
+    </p>
+  </description>
+
+  <launchable type="desktop-id">io.github.ahmed-x86.folder_lab.desktop</launchable>
+  <url type="homepage">https://github.com/ahmed-x86/folder_lab</url>
+
+  <provides>
+    <binary>folder-lab</binary>
+    <dbus type="user">io.github.ahmed-x86.folder_lab</dbus>
+    <dbus type="user">org.freedesktop.FileManager1</dbus>
+  </provides>
+
+  <categories>
+    <category>System</category>
+    <category>FileTools</category>
+    <category>FileManager</category>
+  </categories>
+
+  <supports>
+    <control>pointing</control>
+    <control>keyboard</control>
+  </supports>
+
+  <content_rating type="oars-1.1"/>
+
+  <releases>
+    <release version="0.1.0" date="2026-12-22">
+      <description>
+        <p>Initial release with XDG specifications support, tabs, thumbnails, Trash, recent files, and desktop D-Bus integration.</p>
+      </description>
+    </release>
+  </releases>
+</component>
