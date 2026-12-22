@@ -1,15 +1,22 @@
 import { Theme } from "../theme.slint";
+import { Glyph } from "../components/glyph.slint";
 import { SidebarItem } from "../components/sidebar-item.slint";
+import { BrowseState, PinnedFolder } from "../types.slint";
 
 export component NavPane inherits Rectangle {
     width: 200px;
     background: Theme.sidebar-bg;
 
     in property <string> current-path: "";
+    in property <BrowseState> browse-state: BrowseState.Home;
+    in property <[PinnedFolder]> pinned-folders: [];
 
     callback navigate-to(string);
     callback navigate-special(string);
     callback navigate-home();
+    callback navigate-recent();
+    callback navigate-trash();
+    callback unpin-folder(string);
 
     VerticalLayout {
         padding-top: 6px;
@@ -26,6 +33,13 @@ export component NavPane inherits Rectangle {
             icon: @image-url("../icons/gallery.svg");
             label: "Gallery";
             clicked => { root.navigate-special("pictures"); }
+        }
+
+        SidebarItem {
+            icon: @image-url("../icons/recent.svg");
+            label: "Recent";
+            selected: root.browse-state == BrowseState.Recent;
+            clicked => { root.navigate-recent(); }
         }
 
         Rectangle {
@@ -80,6 +94,70 @@ export component NavPane inherits Rectangle {
             clicked => { root.navigate-special("videos"); }
         }
 
+        for pin in root.pinned-folders : Rectangle {
+            height: 30px;
+            background: (root.browse-state == BrowseState.Directory && root.current-path == pin.path)
+                ? Theme.selected
+                : (pin-touch.has-hover ? Theme.hover-soft : transparent);
+
+            if root.browse-state == BrowseState.Directory && root.current-path == pin.path : Rectangle {
+                x: 0;
+                y: 0;
+                width: 3px;
+                height: 100%;
+                background: Theme.accent;
+            }
+
+            pin-touch := TouchArea {
+                mouse-cursor: MouseCursor.pointer;
+                clicked => { root.navigate-to(pin.path); }
+            }
+
+            HorizontalLayout {
+                padding-left: 14px;
+                padding-right: 8px;
+                spacing: 10px;
+
+                Glyph {
+                    source: @image-url("../icons/folder.svg");
+                    icon-size: 16px;
+                }
+
+                Text {
+                    text: pin.name;
+                    font-size: 12px;
+                    color: Theme.text;
+                    vertical-alignment: center;
+                    horizontal-stretch: 1;
+                    overflow: elide;
+                }
+
+                Rectangle {
+                    width: 18px;
+                    height: 18px;
+                    y: 6px;
+                    border-radius: 3px;
+                    background: unpin-touch.has-hover ? Theme.hover : transparent;
+                    visible: pin-touch.has-hover || unpin-touch.has-hover;
+
+                    Text {
+                        text: "×";
+                        width: 100%;
+                        height: 100%;
+                        font-size: 12px;
+                        color: Theme.text-secondary;
+                        horizontal-alignment: center;
+                        vertical-alignment: center;
+                    }
+
+                    unpin-touch := TouchArea {
+                        mouse-cursor: MouseCursor.pointer;
+                        clicked => { root.unpin-folder(pin.path); }
+                    }
+                }
+            }
+        }
+
         Rectangle {
             height: 9px;
 
@@ -93,8 +171,15 @@ export component NavPane inherits Rectangle {
         SidebarItem {
             icon: @image-url("../icons/pc.svg");
             label: "This PC";
-            selected: root.current-path == "";
+            selected: root.browse-state == BrowseState.Home;
             clicked => { root.navigate-home(); }
+        }
+
+        SidebarItem {
+            icon: @image-url("../icons/delete.svg");
+            label: "Trash";
+            selected: root.browse-state == BrowseState.Trash;
+            clicked => { root.navigate-trash(); }
         }
 
         SidebarItem {
