@@ -220,6 +220,7 @@ pub struct Config {
     /// modes (List / Details / Content).
     pub list_size: u16,
     pub custom: CustomColors,
+    pub pinned_folders: Vec<String>,
 }
 
 impl Default for Config {
@@ -230,6 +231,7 @@ impl Default for Config {
             icon_size: 48,
             list_size: 16,
             custom: CustomColors::default(),
+            pinned_folders: Vec::new(),
         }
     }
 }
@@ -302,6 +304,11 @@ impl Config {
                 if let Ok(size) = value.trim().parse::<u16>() {
                     config.list_size = size.clamp(12, 48);
                 }
+            } else if key == "pinned" {
+                let p = value.trim();
+                if !p.is_empty() && !config.pinned_folders.iter().any(|existing| existing == p) {
+                    config.pinned_folders.push(p.to_string());
+                }
             } else {
                 config.custom.set(key, value);
             }
@@ -320,6 +327,9 @@ impl Config {
         );
         for (key, value) in self.custom.pairs() {
             text.push_str(&format!("{key} = {value}\n"));
+        }
+        for pinned in &self.pinned_folders {
+            text.push_str(&format!("pinned = {pinned}\n"));
         }
         text
     }
@@ -450,6 +460,15 @@ mod tests {
                 accent: "#ff00aa".into(),
                 ..Default::default()
             },
+            ..Default::default()
+        };
+        assert_eq!(Config::parse(&config.render()), config);
+    }
+
+    #[test]
+    fn render_should_round_trip_pinned_folders() {
+        let config = Config {
+            pinned_folders: vec!["/home/user/Projects".into(), "/tmp/work".into()],
             ..Default::default()
         };
         assert_eq!(Config::parse(&config.render()), config);
