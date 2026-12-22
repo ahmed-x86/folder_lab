@@ -1083,6 +1083,7 @@ dependencies = [
  "slint",
  "slint-build",
  "xml-rs",
+ "zbus",
 ]
 
 [[package]]
