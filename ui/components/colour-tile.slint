@@ -1,0 +1,25 @@
+import { ThemePreference, Theme } from "../theme.slint";
+
+export component ColourTile inherits Rectangle {
+    in property <string> label;
+    in property <string> hex;
+    in property <color> swatch;
+    callback changed(string);
+    width: 224px;
+    height: 68px;
+    border-radius: Theme.shape-l;
+    background: Theme.surface-container;
+    border-width: input.has-focus ? 2px : 0px;
+    border-color: Theme.accent;
+    Rectangle { x: 12px; y: 12px; width: 44px; height: 44px; border-radius: 22px; background: root.swatch; border-width: 1px; border-color: Theme.outline; }
+    Text { x: 68px; y: 14px; text: root.label; font-size: 11px; color: Theme.text-secondary; }
+    input := TextInput {
+        x: 68px;
+        y: 36px;
+        width: parent.width - 80px;
+        text: root.hex;
+        font-size: 13px;
+        color: Theme.text;
+        edited => { Theme.preference = ThemePreference.custom; root.changed(self.text); }
+    }
+}
