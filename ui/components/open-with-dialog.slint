@@ -2,7 +2,6 @@ import { Theme } from "../theme.slint";
 import { AppChoice } from "../types.slint";
 import { Glyph } from "./glyph.slint";
 import { ScrollArea } from "./scroll-area.slint";
-
 // Small square checkbox row used for "Set as default".
 component CheckRow inherits Rectangle {
     in property <string> label;
@@ -155,10 +154,12 @@ export component OpenWithDialog inherits Rectangle {
     in property <string> selected-id: "";
     in property <bool> set-default: false;
     in property <bool> show-all: false;
+    in-out property <string> search: "";
 
     callback app-selected(string);
     callback set-default-toggled();
     callback show-all-requested(bool);
+    callback search-changed(string);
     callback accepted();
     callback cancelled();
 
@@ -323,6 +324,59 @@ export component OpenWithDialog inherits Rectangle {
                 }
             }
 
+            // ── Search ─────────────────────────────────────────────────
+            HorizontalLayout {
+                padding-left: 16px;
+                padding-right: 16px;
+                padding-top: 8px;
+                spacing: 6px;
+
+                search-box := Rectangle {
+                    height: 28px;
+                    horizontal-stretch: 1;
+                    border-radius: 4px;
+                    border-width: 1px;
+                    border-color: Theme.field-border;
+                    background: Theme.field-bg;
+
+                    HorizontalLayout {
+                        padding-left: 8px;
+                        padding-right: 8px;
+                        spacing: 6px;
+
+                        Glyph {
+                            source: @image-url("../icons/search.svg");
+                            icon-size: 11px;
+                            tint: Theme.text-secondary;
+                        }
+
+                        search-input := Rectangle {
+                            horizontal-stretch: 1;
+
+                            TextInput {
+                                width: 100%;
+                                height: 100%;
+                                text: root.search;
+                                font-size: 12px;
+                                color: Theme.text;
+                                vertical-alignment: center;
+                                edited => { root.search-changed(self.text); }
+                            }
+
+                            if root.search == "" : Text {
+                                x: 0px;
+                                width: parent.width;
+                                text: "Search applications…";
+                                font-size: 12px;
+                                color: Theme.text-muted;
+                                vertical-alignment: center;
+                                horizontal-alignment: TextHorizontalAlignment.left;
+                            }
+                        }
+                    }
+                }
+            }
+
             Rectangle { height: 8px; }
 
             // ── Application grid ───────────────────────────────────────
@@ -345,7 +399,7 @@ export component OpenWithDialog inherits Rectangle {
 
             if root.apps.length == 0 : Text {
                 height: 80px;
-                text: "No applications found.";
+                text: root.search == "" ? "No applications found." : "No matching applications.";
                 font-size: 12px;
                 color: Theme.text-muted;
                 horizontal-alignment: TextHorizontalAlignment.center;
