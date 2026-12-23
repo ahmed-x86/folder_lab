@@ -525,6 +525,9 @@ export global Theme {
         ThemePreference.custom
     ];
 
+    out property <[ThemePreference]> dark-presets: [ThemePreference.dark, ThemePreference.frappe, ThemePreference.macchiato, ThemePreference.mocha, ThemePreference.whiteDark, ThemePreference.blueAccent, ThemePreference.violetGrid, ThemePreference.violetNight, ThemePreference.android13, ThemePreference.nord, ThemePreference.dracula, ThemePreference.gruvbox, ThemePreference.tokyoNight, ThemePreference.amoledBlack, ThemePreference.oceanTeal, ThemePreference.sunset, ThemePreference.forest];
+    out property <[ThemePreference]> light-presets: [ThemePreference.light, ThemePreference.latte, ThemePreference.blackLight, ThemePreference.butterCream, ThemePreference.mintCream, ThemePreference.oliveGrove, ThemePreference.rose, ThemePreference.sakura];
+
     public pure function preset-index(p: ThemePreference) -> int {
         if (p == ThemePreference.system) { return 0; }
         if (p == ThemePreference.light) { return 1; }
@@ -642,4 +645,61 @@ export global Theme {
     out property <brush> bg: root.preference == ThemePreference.system
         ? (root.system-dark ? #1f1f1f : #ffffff)
         : (root.idx == 26 ? root.custom-bg : p-bg[root.idx]);
+
+    // ── Material 3 Expressive tokens ─────────────────────────────────────
+    // Shape scale (M3: 10 steps). Values from the M3 shape tokens:
+    // none 0 · xs 4 · s 8 · m 12 · l 16 · l+ 20 · xl 28 · xl+ 32 · xxl 48 · full.
+    out property <length> shape-none: 0px;
+    out property <length> shape-xs: 4px;
+    out property <length> shape-s: 8px;
+    out property <length> shape-m: 12px;
+    out property <length> shape-l: 16px;
+    out property <length> shape-l-plus: 20px;
+    out property <length> shape-xl: 28px;
+    out property <length> shape-xl-plus: 32px;
+    out property <length> shape-xxl: 48px;
+    out property <length> shape-full: 999px;
+
+    // State layer opacities (M3 interaction states).
+    out property <float> state-hover: 0.08;
+    out property <float> state-focus: 0.10;
+    out property <float> state-pressed: 0.10;
+
+    // M3 color roles, derived from the active palette so every preset keeps
+    // working. Surface containers are tone-based: they shift away from the
+    // surface toward the text tone (lighter on dark themes, darker on light).
+    out property <brush> surface: root.bg;
+    out property <brush> surface-container-lowest: root.bg.mix(root.text, 0.98);
+    out property <brush> surface-container-low: root.bg.mix(root.text, 0.96);
+    out property <brush> surface-container: root.bg.mix(root.text, 0.94);
+    out property <brush> surface-container-high: root.bg.mix(root.text, 0.91);
+    out property <brush> surface-container-highest: root.bg.mix(root.text, 0.88);
+    out property <brush> on-surface: root.text;
+    out property <brush> on-surface-variant: root.text-secondary;
+    out property <brush> outline: root.separator;
+    out property <brush> outline-variant: root.separator.mix(root.bg, 0.45);
+    out property <brush> primary: root.accent;
+    out property <brush> on-primary: root.bg;
+    out property <brush> primary-container: root.accent.mix(root.bg, 0.45);
+    out property <brush> on-primary-container: root.text;
+    // Soft accent wash for selected navigation/list items.
+    out property <brush> secondary-container: root.accent.mix(root.bg, 0.28);
+    out property <brush> on-secondary-container: root.text;
+    out property <brush> error: root.dark ? #f2b8b5 : #b3261e;
+    out property <brush> on-error: root.dark ? #601410 : #ffffff;
+    out property <brush> error-container: root.dark ? #8c1d18 : #f9dedc;
+    out property <brush> on-error-container: root.dark ? #f9dedc : #410e0b;
+    out property <brush> inverse-surface: root.text.mix(root.bg, 0.90);
+    out property <brush> inverse-on-surface: root.bg;
+
+    // Type scale (M3 baseline, in px; 1sp ≈ 1px at 1x).
+    out property <length> type-label-s: 11px;
+    out property <length> type-label-m: 12px;
+    out property <length> type-label-l: 14px;
+    out property <length> type-body-s: 12px;
+    out property <length> type-body-m: 14px;
+    out property <length> type-title-s: 14px;
+    out property <length> type-title-m: 16px;
+    out property <length> type-title-l: 22px;
+    out property <length> type-headline-s: 24px;
 }
