@@ -601,10 +601,12 @@ export component IconPickerDialog inherits Rectangle {
     in property <string> category;
     in property <string> selected;
     in-out property <string> search: "";
+    in-out property <string> image-path: "";
 
     callback category-changed(string);
     callback search-changed(string);
     callback icon-selected(string);
+    callback use-image(string);
     callback accepted();
     callback cancelled();
 
@@ -769,6 +771,8 @@ export component IconPickerDialog inherits Rectangle {
 
                                     // Placeholder, so the field reads as a search box.
                                     if root.search == "" : Text {
+                                        x: 0px;
+                                        width: parent.width;
                                         text: "Search icons…";
                                         font-size: 12px;
                                         color: Theme.text-muted;
@@ -776,6 +780,57 @@ export component IconPickerDialog inherits Rectangle {
                                         horizontal-alignment: TextHorizontalAlignment.left;
                                     }
                                 }
+                            }
+                        }
+
+                        // Use an image file from disk as the icon instead of a
+                        // theme icon (`Icon=` in `.directory` accepts absolute
+                        // paths too, per the Desktop Entry spec).
+                        HorizontalLayout {
+                            spacing: 6px;
+
+                            image-box := Rectangle {
+                                height: 30px;
+                                horizontal-stretch: 1;
+                                border-radius: 4px;
+                                border-width: 1px;
+                                border-color: Theme.field-border;
+                                background: Theme.field-bg;
+
+                                HorizontalLayout {
+                                    padding-left: 10px;
+                                    padding-right: 10px;
+
+                                    image-input := Rectangle {
+                                        horizontal-stretch: 1;
+
+                                        TextInput {
+                                            width: 100%;
+                                            height: 100%;
+                                            text: root.image-path;
+                                            font-size: 12px;
+                                            color: Theme.text;
+                                            vertical-alignment: center;
+                                            edited => { root.image-path = self.text; }
+                                        }
+
+                                        if root.image-path == "" : Text {
+                                            x: 0px;
+                                            width: parent.width;
+                                            text: "Path to an image file…";
+                                            font-size: 12px;
+                                            color: Theme.text-muted;
+                                            vertical-alignment: center;
+                                            horizontal-alignment: TextHorizontalAlignment.left;
+                                        }
+                                    }
+                                }
+                            }
+
+                            ModalButton {
+                                label: "Use image";
+                                enabled: root.image-path != "";
+                                clicked => { root.use-image(root.image-path); }
                             }
                         }
 
