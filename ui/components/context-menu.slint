@@ -1,54 +1,5 @@
 import { Theme } from "../theme.slint";
-import { Glyph } from "./glyph.slint";
-
-// One row of the file context menu.
-component MenuRow inherits Rectangle {
-    in property <string> label;
-    in property <bool> enabled: false;
-    in property <bool> has-submenu: false;
-    in property <image> icon;
-    callback clicked();
-
-    height: 26px;
-    background: root.enabled && touch.has-hover ? Theme.hover : transparent;
-
-    HorizontalLayout {
-        padding-left: 10px;
-        padding-right: 8px;
-        spacing: 8px;
-
-        if root.icon.width > 0 : Glyph {
-            source: root.icon;
-            icon-size: 14px;
-            tint: root.enabled ? Theme.text-secondary : Theme.text-muted;
-            faded: root.enabled ? 1.0 : 0.55;
-        }
-
-        Text {
-            text: root.label;
-            font-size: 12px;
-            color: root.enabled ? Theme.text : Theme.text-muted;
-            vertical-alignment: center;
-            horizontal-stretch: 1;
-            overflow: TextOverflow.elide;
-        }
-
-        if root.has-submenu : Glyph {
-            source: @image-url("../icons/chevron-right.svg");
-            icon-size: 9px;
-            tint: Theme.text-muted;
-        }
-    }
-
-    touch := TouchArea {
-        mouse-cursor: root.enabled ? MouseCursor.pointer : MouseCursor.default;
-        clicked => {
-            if (root.enabled) {
-                root.clicked();
-            }
-        }
-    }
-}
+import { MenuRow } from "menu-row.slint";
 
 // Full-window right-click menu adapting to Directory, Trash, and Recent views.
 export component ContextMenuOverlay inherits Rectangle {
@@ -100,10 +51,8 @@ export component ContextMenuOverlay inherits Rectangle {
         height: menu-layout.preferred-height;
         x: max(8px, min(root.anchor-x, root.width - self.width - 8px));
         y: max(8px, min(root.anchor-y, root.height - self.height - 8px));
-        border-radius: 6px;
-        border-width: 1px;
-        border-color: Theme.field-border;
-        background: Theme.menu-bg;
+        border-radius: Theme.shape-xs;
+        background: Theme.surface-container-high;
         drop-shadow-blur: 16px;
         drop-shadow-color: #00000055;
         drop-shadow-offset-y: 4px;
@@ -152,7 +101,7 @@ export component ContextMenuOverlay inherits Rectangle {
                     clicked => { root.open-location-requested(); }
                 }
 
-                Rectangle { height: 1px; background: Theme.separator; }
+                Rectangle { height: 1px; background: Theme.outline-variant; }
 
                 MenuRow {
                     label: "Copy as path";
@@ -188,7 +137,7 @@ export component ContextMenuOverlay inherits Rectangle {
                     clicked => { root.open-with-requested(); }
                 }
 
-                Rectangle { height: 1px; background: Theme.separator; }
+                Rectangle { height: 1px; background: Theme.outline-variant; }
 
                 if root.tabs-enabled : MenuRow {
                     label: "Open in new tab";
@@ -211,7 +160,7 @@ export component ContextMenuOverlay inherits Rectangle {
                     clicked => { root.open-in-terminal-requested(); }
                 }
 
-                Rectangle { height: 1px; background: Theme.separator; }
+                Rectangle { height: 1px; background: Theme.outline-variant; }
 
                 MenuRow {
                     label: "Compress…";
@@ -224,7 +173,7 @@ export component ContextMenuOverlay inherits Rectangle {
                     clicked => { root.extract-here-requested(); }
                 }
 
-                Rectangle { height: 1px; background: Theme.separator; }
+                Rectangle { height: 1px; background: Theme.outline-variant; }
 
                 MenuRow {
                     label: "Copy as path";
@@ -237,7 +186,7 @@ export component ContextMenuOverlay inherits Rectangle {
                     has-submenu: true;
                 }
 
-                Rectangle { height: 1px; background: Theme.separator; }
+                Rectangle { height: 1px; background: Theme.outline-variant; }
 
                 MenuRow {
                     label: "Cut";
@@ -258,7 +207,7 @@ export component ContextMenuOverlay inherits Rectangle {
                     clicked => { root.paste-requested(); }
                 }
 
-                Rectangle { height: 1px; background: Theme.separator; }
+                Rectangle { height: 1px; background: Theme.outline-variant; }
 
                 MenuRow {
                     label: "Create shortcut";
@@ -278,7 +227,7 @@ export component ContextMenuOverlay inherits Rectangle {
                     clicked => { root.rename-requested(); }
                 }
 
-                Rectangle { height: 1px; background: Theme.separator; }
+                Rectangle { height: 1px; background: Theme.outline-variant; }
 
                 MenuRow {
                     label: "Properties";
