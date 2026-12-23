@@ -1,0 +1,131 @@
+import { Theme } from "../theme.slint";
+import { FileEntry } from "../types.slint";
+
+export component RecentBar inherits Rectangle {
+    callback clear-recent();
+    callback delete();
+    in property <[FileEntry]> files;
+    callback recent-group-selected(string);
+    in property <[string]> recent-groups;
+    in property <int> selected-index;
+    in property <string> selected-recent-group;
+
+    height: 52px;
+    background: Theme.surface-container-low;
+
+    HorizontalLayout {
+        padding-left: 16px;
+        padding-right: 16px;
+        spacing: 6px;
+
+        Text {
+            text: "Recent";
+            font-size: 12px;
+            font-weight: 600;
+            color: Theme.text;
+            vertical-alignment: center;
+        }
+
+        Rectangle { width: 6px; }
+
+        Rectangle {
+            height: 32px;
+            border-radius: 16px;
+            border-width: root.selected-recent-group == "" ? 0px : 1px;
+            border-color: Theme.outline-variant;
+            background: root.selected-recent-group == ""
+                ? Theme.secondary-container
+                : (all-grp-touch.has-hover ? Theme.on-surface.with-alpha(Theme.state-hover) : transparent);
+            HorizontalLayout {
+                padding-left: 10px;
+                padding-right: 10px;
+                Text {
+                    text: "All";
+                    font-size: 11px;
+                    color: root.selected-recent-group == "" ? Theme.primary : Theme.text;
+                    vertical-alignment: center;
+                }
+            }
+            all-grp-touch := TouchArea {
+                mouse-cursor: MouseCursor.pointer;
+                clicked => { root.recent-group-selected(""); }
+            }
+        }
+
+        for grp in root.recent-groups : Rectangle {
+            height: 32px;
+            border-radius: 16px;
+            border-width: root.selected-recent-group == grp ? 0px : 1px;
+            border-color: Theme.outline-variant;
+            background: root.selected-recent-group == grp
+                ? Theme.secondary-container
+                : (grp-touch.has-hover ? Theme.on-surface.with-alpha(Theme.state-hover) : transparent);
+            HorizontalLayout {
+                padding-left: 10px;
+                padding-right: 10px;
+                Text {
+                    text: grp;
+                    font-size: 11px;
+                    color: root.selected-recent-group == grp ? Theme.primary : Theme.text;
+                    vertical-alignment: center;
+                }
+            }
+            grp-touch := TouchArea {
+                mouse-cursor: MouseCursor.pointer;
+                clicked => { root.recent-group-selected(grp); }
+            }
+        }
+
+        Rectangle { horizontal-stretch: 1; }
+
+        Rectangle {
+            height: 36px;
+            border-radius: 18px;
+            background: root.selected-index >= 0 && rem-rec-touch.has-hover ? Theme.primary-container : Theme.secondary-container;
+            opacity: root.selected-index >= 0 ? 1.0 : 0.45;
+            HorizontalLayout {
+                padding-left: 10px;
+                padding-right: 10px;
+                Text {
+                    text: "Remove";
+                    font-size: 11px;
+                    color: Theme.text;
+                    vertical-alignment: center;
+                }
+            }
+            rem-rec-touch := TouchArea {
+                enabled: root.selected-index >= 0;
+                mouse-cursor: MouseCursor.pointer;
+                clicked => { root.delete(); }
+            }
+        }
+
+        Rectangle {
+            height: 36px;
+            border-radius: 18px;
+            background: root.files.length > 0 && clr-rec-touch.has-hover ? Theme.primary-container : Theme.secondary-container;
+            opacity: root.files.length > 0 ? 1.0 : 0.45;
+            HorizontalLayout {
+                padding-left: 10px;
+                padding-right: 10px;
+                Text {
+                    text: "Clear";
+                    font-size: 11px;
+                    color: Theme.text;
+                    vertical-alignment: center;
+                }
+            }
+            clr-rec-touch := TouchArea {
+                enabled: root.files.length > 0;
+                mouse-cursor: MouseCursor.pointer;
+                clicked => { root.clear-recent(); }
+            }
+        }
+    }
+
+    Rectangle {
+        y: parent.height - 1px;
+        height: 1px;
+        background: Theme.separator;
+    }
+}
