@@ -1,0 +1,47 @@
+import { Theme } from "../theme.slint";
+import { IconChoice } from "../types.slint";
+
+// One icon tile in the icon chooser grid.
+export component IconTile inherits Rectangle {
+    in property <IconChoice> choice;
+    in property <bool> selected: false;
+    callback clicked();
+
+    width: 72px;
+    height: 74px;
+    border-radius: Theme.shape-m;
+    background: root.selected
+        ? Theme.secondary-container
+        : (touch.has-hover ? Theme.on-surface.with-alpha(Theme.state-hover) : transparent);
+
+    VerticalLayout {
+        padding: 4px;
+        spacing: 2px;
+
+        HorizontalLayout {
+            alignment: center;
+            Image {
+                source: root.choice.icon;
+                width: 30px;
+                height: 30px;
+                image-fit: ImageFit.contain;
+            }
+        }
+
+        Text {
+            text: root.choice.name;
+            font-size: 9px;
+            color: Theme.text;
+            horizontal-alignment: TextHorizontalAlignment.center;
+            vertical-alignment: TextVerticalAlignment.top;
+            wrap: word-wrap;
+            max-lines: 2;
+            overflow: TextOverflow.elide;
+        }
+    }
+
+    touch := TouchArea {
+        mouse-cursor: MouseCursor.pointer;
+        clicked => { root.clicked(); }
+    }
+}
