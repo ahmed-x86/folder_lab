@@ -1,6 +1,6 @@
 import { Theme } from "../theme.slint";
 import { FileEntry } from "../types.slint";
-import { Glyph } from "./glyph.slint";
+import { Glyph } from "glyph.slint";
 
 // بطاقة شبكة واحدة. تستخدمها أوضاع الأيقونات الأربعة (Extra large / Large /
 // Medium / Small) بفارق `icon-size` و`card-width`/`card-height`، وكذلك وضع
@@ -29,19 +29,19 @@ export component FileCard inherits Rectangle {
 
     width: root.card-width;
     height: root.card-height;
-    border-radius: 4px;
+    border-radius: root.selected ? Theme.shape-l : Theme.shape-m;
+    animate border-radius { duration: 150ms; }
     opacity: root.entry.is-cut ? 0.5 : 1.0;
     background: root.selected
-        ? Theme.selected
-        : (root.tile-mode
-            ? (touch.has-hover ? Theme.card-hover.mix(Theme.field-bg, 0.55) : Theme.field-bg)
-            : (root.entry.is-copied
-                ? Theme.accent.with-alpha(0.09)
-                : (touch.has-hover ? Theme.card-hover : transparent)));
-    border-width: 1px;
-    border-color: root.tile-mode
-        ? (root.selected ? Theme.accent.with-alpha(0.65) : (root.entry.is-copied ? Theme.accent.with-alpha(0.6) : Theme.field-border))
-        : (root.selected ? Theme.accent.with-alpha(0.6) : (root.entry.is-copied ? Theme.accent.with-alpha(0.55) : (touch.has-hover ? Theme.hover-border : transparent)));
+        ? Theme.secondary-container
+        : (root.entry.is-copied
+            ? Theme.primary.with-alpha(0.12)
+            : (root.tile-mode
+                ? (touch.has-hover ? Theme.surface-container-high : Theme.surface-container-low)
+                : (touch.pressed
+                    ? Theme.on-surface.with-alpha(Theme.state-pressed)
+                    : (touch.has-hover ? Theme.on-surface.with-alpha(Theme.state-hover) : transparent))));
+    border-width: 0px;
 
     // مصدر الأيقونة يُحسب مرة واحدة هنا، بدل تعريف Image زائد خارج التخطيط.
     property <image> icon-source: root.entry.icon.width > 0
@@ -154,19 +154,19 @@ export component FileCard inherits Rectangle {
 
     // ── Copy badge indicator ─────────────────────────────────────────────
     if root.entry.is-copied : Rectangle {
-        x: parent.width - self.width - 4px;
-        y: 4px;
-        width: 16px;
-        height: 16px;
-        border-radius: 4px;
-        background: Theme.accent;
+        x: parent.width - self.width - 6px;
+        y: 6px;
+        width: 18px;
+        height: 18px;
+        border-radius: 9px;
+        background: Theme.primary;
 
         Glyph {
-            x: 3px;
-            y: 3px;
+            x: 4px;
+            y: 4px;
             source: @image-url("../icons/copy.svg");
             icon-size: 10px;
-            tint: Theme.bg;
+            tint: Theme.on-primary;
         }
     }
 
