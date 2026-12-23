@@ -1,0 +1,54 @@
+import { Theme } from "../theme.slint";
+import { AppChoice } from "../types.slint";
+
+export component AppTile inherits Rectangle {
+    in property <AppChoice> app;
+    in property <bool> selected: false;
+    callback clicked();
+
+    width: 100px;
+    height: 96px;
+    border-radius: Theme.shape-m;
+    background: root.selected
+        ? Theme.secondary-container
+        : (touch.has-hover ? Theme.on-surface.with-alpha(Theme.state-hover) : transparent);
+
+    VerticalLayout {
+        alignment: start;
+        padding: 6px;
+        spacing: 4px;
+
+        HorizontalLayout {
+            alignment: center;
+            Image {
+                source: root.app.icon;
+                width: 40px;
+                height: 40px;
+                image-fit: ImageFit.contain;
+            }
+        }
+
+        Text {
+            text: root.app.name;
+            font-size: 11px;
+            color: Theme.text;
+            horizontal-alignment: TextHorizontalAlignment.center;
+            vertical-alignment: TextVerticalAlignment.top;
+            wrap: word-wrap;
+            max-lines: 2;
+            overflow: TextOverflow.elide;
+        }
+
+        if root.app.is-default : Text {
+            text: "Default";
+            font-size: 9px;
+            color: Theme.primary;
+            horizontal-alignment: TextHorizontalAlignment.center;
+        }
+    }
+
+    touch := TouchArea {
+        mouse-cursor: MouseCursor.pointer;
+        clicked => { root.clicked(); }
+    }
+}
