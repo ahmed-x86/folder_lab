@@ -1,0 +1,41 @@
+import { Theme } from "../theme.slint";
+
+export component EmptyView inherits TouchArea {
+    callback clear-selection();
+    callback context-menu-requested(string, bool, length, length);
+    callback request-focus();
+
+    horizontal-stretch: 1;
+    vertical-stretch: 1;
+    min-height: 300px;
+
+    clicked => {
+        root.clear-selection();
+        root.request-focus();
+    }
+    pointer-event(event) => {
+        if (event.kind == PointerEventKind.up && event.button == PointerEventButton.right) {
+            root.clear-selection();
+            root.request-focus();
+            root.context-menu-requested(
+                "",
+                false,
+                root.absolute-position.x + root.mouse-x,
+                root.absolute-position.y + root.mouse-y
+            );
+        }
+    }
+
+    VerticalLayout {
+        alignment: center;
+        spacing: 10px;
+
+        Text {
+            text: "This folder is empty.";
+            font-size: 14px;
+            color: Theme.text-secondary;
+            horizontal-alignment: TextHorizontalAlignment.center;
+            vertical-alignment: TextVerticalAlignment.center;
+        }
+    }
+}
