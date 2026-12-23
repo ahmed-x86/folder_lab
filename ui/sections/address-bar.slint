@@ -1,11 +1,11 @@
 import { Theme } from "../theme.slint";
+import { BrowseState } from "../types.slint";
 import { Glyph } from "../components/glyph.slint";
 import { IconButton } from "../components/icon-button.slint";
-import { BrowseState } from "../types.slint";
 
 export component AddressBar inherits Rectangle {
-    height: 36px;
-    background: Theme.bg;
+    height: 48px;
+    background: Theme.surface;
 
     in property <string> current-path: "";
     in property <BrowseState> browse-state: BrowseState.Home;
@@ -24,11 +24,11 @@ export component AddressBar inherits Rectangle {
     private property <bool> editing: false;
 
     HorizontalLayout {
-        padding-left: 8px;
-        padding-right: 8px;
-        padding-top: 5px;
-        padding-bottom: 5px;
-        spacing: 2px;
+        padding-left: 12px;
+        padding-right: 12px;
+        padding-top: 6px;
+        padding-bottom: 6px;
+        spacing: 4px;
 
         IconButton {
             icon: @image-url("../icons/arrow-left.svg");
@@ -58,25 +58,26 @@ export component AddressBar inherits Rectangle {
             width: 6px;
         }
 
-        // Address field — always holds a TextInput but switches appearance
+        // Address field — an M3 search-bar style pill that switches to
+        // edit mode with a primary outline.
         field-rect := Rectangle {
             horizontal-stretch: 1;
-            height: 26px;
-            border-width: 1px;
-            border-color: root.editing ? Theme.accent : Theme.field-border;
-            border-radius: 2px;
-            background: Theme.field-bg;
+            height: 36px;
+            border-width: root.editing ? 2px : 0px;
+            border-color: Theme.primary;
+            border-radius: self.height / 2;
+            background: Theme.surface-container-high;
             clip: true;
 
             HorizontalLayout {
-                padding-left: 8px;
-                padding-right: 6px;
-                spacing: 6px;
+                padding-left: 14px;
+                padding-right: 10px;
+                spacing: 8px;
 
                 // PC icon always visible
                 Glyph {
                     source: @image-url("../icons/pc.svg");
-                    icon-size: 16px;
+                    icon-size: 18px;
                 }
 
                 // The TextInput is always present; visibility of the decorative
@@ -118,9 +119,9 @@ export component AddressBar inherits Rectangle {
             // Overlay text that shows the path/label when not editing.
             // It sits on top of the transparent TextInput.
             if !root.editing : Text {
-                x: 8px + 16px + 6px; // padding-left + icon-size + spacing
+                x: 14px + 18px + 8px; // padding-left + icon-size + spacing
                 y: 0;
-                width: parent.width - self.x - 22px; // leave room for chevron
+                width: parent.width - self.x - 28px; // leave room for chevron
                 height: parent.height;
                 text: root.browse-state == BrowseState.Trash
                     ? "Trash"
@@ -149,29 +150,28 @@ export component AddressBar inherits Rectangle {
             width: 8px;
         }
 
-        // Search box (decorative for now)
+        // Search box (decorative for now) — M3 search bar pill.
         Rectangle {
-            width: 196px;
-            height: 26px;
-            border-width: 1px;
-            border-color: Theme.field-border;
-            border-radius: 2px;
-            background: Theme.field-bg;
+            width: 220px;
+            height: 36px;
+            border-width: 0px;
+            border-radius: self.height / 2;
+            background: Theme.surface-container-high;
 
             HorizontalLayout {
-                padding-left: 8px;
-                padding-right: 6px;
-                spacing: 6px;
+                padding-left: 14px;
+                padding-right: 10px;
+                spacing: 8px;
 
                 Glyph {
                     source: @image-url("../icons/search.svg");
                     tint: Theme.mono-tint;
-                    icon-size: 14px;
+                    icon-size: 16px;
                 }
 
                 Text {
                     text: root.current-path == "" ? "Search Folder Lab" : "Search \{root.current-path}";
-                    font-size: 11px;
+                    font-size: 12px;
                     color: Theme.text-muted;
                     vertical-alignment: center;
                     overflow: elide;
