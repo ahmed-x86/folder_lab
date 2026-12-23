@@ -1,0 +1,58 @@
+import { Theme } from "../theme.slint";
+import { ToggleSwitch } from "toggle-switch.slint";
+
+// Toggle switch row on the Settings page
+export component SettingsToggleCard inherits Rectangle {
+    in property <string> title;
+    in property <string> subtitle;
+    in-out property <bool> checked: true;
+    callback toggled(bool);
+
+    height: 64px;
+    max-width: 640px;
+    border-radius: Theme.shape-m;
+    background: touch.has-hover ? Theme.surface-container-high : Theme.surface-container-low;
+
+    HorizontalLayout {
+        padding-left: 16px;
+        padding-right: 16px;
+        spacing: 14px;
+
+        VerticalLayout {
+            horizontal-stretch: 1;
+            alignment: center;
+            spacing: 2px;
+
+            Text {
+                text: root.title;
+                font-size: 13px;
+                font-weight: 600;
+                color: Theme.text;
+                horizontal-alignment: left;
+            }
+
+            Text {
+                text: root.subtitle;
+                font-size: 11px;
+                color: Theme.text-secondary;
+                horizontal-alignment: left;
+            }
+        }
+
+        VerticalLayout {
+            alignment: center;
+
+            ToggleSwitch {
+                checked: root.checked;
+            }
+        }
+    }
+
+    touch := TouchArea {
+        mouse-cursor: MouseCursor.pointer;
+        clicked => {
+            root.checked = !root.checked;
+            root.toggled(root.checked);
+        }
+    }
+}
