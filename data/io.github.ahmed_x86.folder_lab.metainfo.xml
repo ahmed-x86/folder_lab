@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <component type="desktop-application">
-  <id>io.github.ahmed-x86.folder_lab</id>
+  <id>io.github.ahmed_x86.folder_lab</id>
   <metadata_license>CC0-1.0</metadata_license>
   <project_license>GPL-3.0-only</project_license>
 
@@ -20,12 +20,12 @@
     </p>
   </description>
 
-  <launchable type="desktop-id">io.github.ahmed-x86.folder_lab.desktop</launchable>
+  <launchable type="desktop-id">io.github.ahmed_x86.folder_lab.desktop</launchable>
   <url type="homepage">https://github.com/ahmed-x86/folder_lab</url>
 
   <provides>
     <binary>folder-lab</binary>
-    <dbus type="user">io.github.ahmed-x86.folder_lab</dbus>
+    <dbus type="user">io.github.ahmed_x86.folder_lab</dbus>
     <dbus type="user">org.freedesktop.FileManager1</dbus>
   </provides>
 
@@ -42,7 +42,19 @@
 
   <content_rating type="oars-1.1"/>
 
+  <screenshots>
+    <screenshot type="default">
+      <caption>The main window browsing a folder</caption>
+      <image>https://raw.githubusercontent.com/ahmed-x86/folder_lab/main/screenshot.png</image>
+    </screenshot>
+  </screenshots>
+
   <releases>
+    <release version="0.2.0" date="2026-12-23">
+      <description>
+        <p>Properties dialog with General, Permissions and Details tabs, background folder size calculation, custom icons from the XDG icon theme or an image file, and application search in the "Open with" chooser.</p>
+      </description>
+    </release>
     <release version="0.1.0" date="2026-12-22">
       <description>
         <p>Initial release with XDG specifications support, tabs, thumbnails, Trash, recent files, and desktop D-Bus integration.</p>
