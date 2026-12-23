@@ -210,70 +210,6 @@ pub fn format_count(count: u64) -> String {
     out
 }
 
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-pub struct DirStats {
-    pub total_bytes: u64,
-    pub dir_count: u64,
-    pub file_count: u64,
-}
-
-pub fn compute_dir_stats(path: &Path, should_stop: impl Fn() -> bool) -> Option<DirStats> {
-    if fs::read_dir(path).is_err() {
-        return None;
-    }
-
-    let mut total_bytes = 0u64;
-    let mut dir_count = 0u64;
-    let mut file_count = 0u64;
-
-    let mut stack = vec![path.to_path_buf()];
-
-    while let Some(current_dir) = stack.pop() {
-        if should_stop() {
-            return None;
-        }
-
-        let Ok(entries) = fs::read_dir(&current_dir) else {
-            continue;
-        };
-
-        for entry in entries.flatten() {
-            if should_stop() {
-                return None;
-            }
-
-            let Ok(file_type) = entry.file_type() else {
-                continue;
-            };
-
-            // Avoid following directory symlinks to prevent infinite loops
-            if file_type.is_symlink() {
-                file_count += 1;
-                if let Ok(meta) = entry.metadata() {
-                    total_bytes += meta.len();
-                }
-                continue;
-            }
-
-            if file_type.is_dir() {
-                dir_count += 1;
-                stack.push(entry.path());
-            } else {
-                file_count += 1;
-                if let Ok(meta) = entry.metadata() {
-                    total_bytes += meta.len();
-                }
-            }
-        }
-    }
-
-    Some(DirStats {
-        total_bytes,
-        dir_count,
-        file_count,
-    })
-}
-
 pub fn short_device(device: &str) -> &str {
     device.rsplit('/').next().unwrap_or(device)
 }
@@ -884,8 +820,6 @@ pub fn extract_archive_here(archive: &Path, dest_dir: &Path) -> Result<(), Strin
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::fs::File;
-    use std::io::Write;
 
     #[test]
     fn test_format_size() {
@@ -906,42 +840,6 @@ mod tests {
         assert_eq!(format_count(1000), "1,000");
         assert_eq!(format_count(12345), "12,345");
         assert_eq!(format_count(1000000), "1,000,000");
-    }
-
-    #[test]
-    fn test_compute_dir_stats() {
-        let temp_dir = std::env::temp_dir().join("folder_lab_test_dir_stats");
-        let _ = fs::remove_dir_all(&temp_dir);
-        fs::create_dir_all(&temp_dir).unwrap();
-
-        // Initially empty
-        let stats = compute_dir_stats(&temp_dir, || false).unwrap();
-        assert_eq!(stats.dir_count, 0);
-        assert_eq!(stats.file_count, 0);
-        assert_eq!(stats.total_bytes, 0);
-
-        // Add 2 files in root
-        let mut f1 = File::create(temp_dir.join("f1.txt")).unwrap();
-        f1.write_all(b"hello").unwrap();
-        let mut f2 = File::create(temp_dir.join("f2.txt")).unwrap();
-        f2.write_all(b"world!").unwrap();
-
-        // Add 1 subdirectory with 1 file inside
-        let sub = temp_dir.join("subdir");
-        fs::create_dir(&sub).unwrap();
-        let mut f3 = File::create(sub.join("f3.txt")).unwrap();
-        f3.write_all(b"1234").unwrap();
-
-        let stats = compute_dir_stats(&temp_dir, || false).unwrap();
-        assert_eq!(stats.dir_count, 1);
-        assert_eq!(stats.file_count, 3);
-        assert_eq!(stats.total_bytes, 5 + 6 + 4);
-
-        // Test cancellation
-        let cancelled = compute_dir_stats(&temp_dir, || true);
-        assert!(cancelled.is_none());
-
-        let _ = fs::remove_dir_all(&temp_dir);
     }
 
     #[test]
