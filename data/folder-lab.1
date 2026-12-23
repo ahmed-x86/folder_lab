@@ -1,0 +1,102 @@
+.TH FOLDER-LAB 1 "December 2026" "folder-lab 0.2.0" "User Commands"
+.SH NAME
+folder-lab \- file manager for Linux desktops
+.SH SYNOPSIS
+.B folder-lab
+.RB [ \-\-new-window ]
+.RI [ PATH " ...]"
+.SH DESCRIPTION
+.B Folder Lab
+is a file manager for Linux written in Rust with Slint.
+It browses mounted drives, folders, the XDG Trash and recent files, opens
+items with their default application and integrates with the desktop through
+freedesktop.org D-Bus interfaces.
+.PP
+When a
+.I PATH
+is given, its folder is opened and the item is selected. A path that is a
+folder is opened directly. Both plain paths and
+.B file://
+URIs are accepted.
+.SH OPTIONS
+.TP
+.B \-\-new-window
+Open a new window instead of forwarding the paths to the running instance.
+.SH KEYS
+.TP
+.BR Alt+Left ", " Backspace
+Go back.
+.TP
+.B Alt+Right
+Go forward.
+.TP
+.B Alt+Up
+Go to the parent folder.
+.TP
+.BR F5 ", " Ctrl+R
+Refresh the current view.
+.TP
+.B Enter
+Open the selected folder, drive or file.
+.TP
+.B Arrow keys
+Move between items.
+.TP
+.BR Home ", " End
+Jump to the first or last item.
+.TP
+.B Esc
+Clear the selection or close the active dialog.
+.TP
+.B Ctrl+A
+Select all items.
+.TP
+.BR F2
+Rename the selected item.
+.TP
+.B Ctrl+Shift+N
+Create a new folder.
+.TP
+.BR Ctrl+C ", " Ctrl+X ", " Ctrl+V
+Copy, cut and paste.
+.TP
+.B Delete
+Move to Trash (or delete from Trash / remove from Recent).
+.TP
+.B Shift+Delete
+Delete permanently, with confirmation.
+.TP
+.B Ctrl+H
+Show or hide hidden files.
+.TP
+.BR Ctrl++ ", " Ctrl+\-
+Zoom icons or list size.
+.TP
+.BR Ctrl+D ", " Alt+P
+Show or hide the details pane.
+.TP
+.BR Ctrl+T ", " Ctrl+W ", " Ctrl+Tab
+New tab, close tab, next tab (when tabs are enabled).
+.TP
+.B Ctrl+Enter
+Open the selected folder in a new tab.
+.SH FILES
+.TP
+.I $XDG_CONFIG_HOME/folder-lab/settings.conf
+User settings as a plain
+.I key = value
+file (falls back to
+.IR ~/.config/folder-lab/settings.conf ).
+.SH ENVIRONMENT
+.TP
+.B XDG_CONFIG_HOME
+Overrides the settings location.
+.TP
+.B XDG_DATA_HOME ", " XDG_DATA_DIRS
+Used for icon themes, MIME data and desktop entries.
+.TP
+.B DISPLAY ", " WAYLAND_DISPLAY
+The display or Wayland socket to connect to.
+.SH SEE ALSO
+.BR xdg-open (1),
+.BR gio (1)
