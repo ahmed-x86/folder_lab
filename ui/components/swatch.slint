@@ -1,0 +1,40 @@
+import { ThemePreference, Theme } from "../theme.slint";
+
+export component Swatch inherits Rectangle {
+    in property <ThemePreference> preset;
+    callback chosen(ThemePreference);
+    property <bool> checked: Theme.preference == root.preset;
+    width: 108px;
+    height: 108px;
+    border-radius: Theme.shape-l;
+    background: root.checked ? Theme.secondary-container : touch.has-hover ? Theme.surface-container-high : transparent;
+
+    Rectangle {
+        x: (parent.width - self.width) / 2;
+        y: 10px;
+        width: 62px;
+        height: 62px;
+        border-radius: 31px;
+        background: Theme.preset-bg(root.preset);
+        border-width: root.checked ? 3px : 1px;
+        border-color: root.checked ? Theme.preset-accent(root.preset) : Theme.preset-border(root.preset);
+        Rectangle { x: 13px; y: 13px; width: 26px; height: 26px; border-radius: 13px; background: Theme.dot1(root.preset); }
+        Rectangle { x: 30px; y: 30px; width: 20px; height: 20px; border-radius: 10px; background: Theme.dot2(root.preset); }
+        Rectangle { x: 36px; y: 13px; width: 12px; height: 12px; border-radius: 6px; background: Theme.preset-text(root.preset); }
+    }
+    Text {
+        x: 4px;
+        y: 76px;
+        width: parent.width - 8px;
+        height: 28px;
+        text: Theme.preset-label(root.preset);
+        font-size: 10px;
+        color: Theme.text;
+        horizontal-alignment: center;
+        wrap: word-wrap;
+    }
+    touch := TouchArea {
+        mouse-cursor: pointer;
+        clicked => { Theme.preference = root.preset; root.chosen(root.preset); }
+    }
+}
