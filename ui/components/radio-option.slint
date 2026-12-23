@@ -1,32 +1,40 @@
 import { Theme } from "../theme.slint";
 
+// M3 radio button: 20dp icon, 2dp outline when unselected, 10dp inner dot
+// when selected, with a full-round state layer around it.
 export component RadioOption inherits Rectangle {
     in property <string> label;
     in property <bool> checked;
     callback clicked();
 
-    height: 28px;
+    height: 32px;
+    border-radius: Theme.shape-s;
+    background: touch.has-hover
+        ? Theme.on-surface.with-alpha(Theme.state-hover)
+        : transparent;
 
     HorizontalLayout {
+        padding-left: 4px;
         spacing: 8px;
 
         VerticalLayout {
             alignment: center;
             horizontal-stretch: 0;
-            min-width: 16px;
-            preferred-width: 16px;
-            max-width: 16px;
+            min-width: 20px;
+            preferred-width: 20px;
+            max-width: 20px;
 
             Rectangle {
-                height: 16px;
-                border-radius: 8px;
+                height: 20px;
+                width: 20px;
+                border-radius: 10px;
                 border-width: 2px;
                 border-color: root.checked ? Theme.accent : Theme.text-muted;
 
                 if root.checked : Rectangle {
-                    width: 8px;
-                    height: 8px;
-                    border-radius: 4px;
+                    width: 10px;
+                    height: 10px;
+                    border-radius: 5px;
                     background: Theme.accent;
                 }
             }
@@ -41,7 +49,7 @@ export component RadioOption inherits Rectangle {
         }
     }
 
-    TouchArea {
+    touch := TouchArea {
         mouse-cursor: MouseCursor.pointer;
         clicked => { root.clicked(); }
     }
