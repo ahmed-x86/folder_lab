@@ -1,6 +1,8 @@
 import { Theme } from "../theme.slint";
 import { Glyph } from "glyph.slint";
 
+// M3 navigation drawer item: a fully rounded active-indicator pill, 24dp-class
+// leading icon, and an 8% state layer on hover (desktop density: 40dp row).
 export component SidebarItem inherits Rectangle {
     in property <image> icon;
     in property <string> label;
@@ -9,31 +11,38 @@ export component SidebarItem inherits Rectangle {
 
     callback clicked();
 
-    height: 30px;
-    background: root.selected ? Theme.selected : (touch.has-hover ? Theme.hover-soft : transparent);
+    height: 40px;
+    background: transparent;
 
-    if root.selected : Rectangle {
-        x: 0;
-        y: 0;
-        width: 3px;
-        height: 100%;
-        background: Theme.accent;
+    Rectangle {
+        x: 8px;
+        y: 4px;
+        width: parent.width - 16px;
+        height: parent.height - 8px;
+        border-radius: self.height / 2;
+        background: root.selected
+            ? Theme.secondary-container
+            : (touch.pressed
+                ? Theme.on-surface.with-alpha(Theme.state-pressed)
+                : (touch.has-hover ? Theme.on-surface.with-alpha(Theme.state-hover) : transparent));
     }
 
     HorizontalLayout {
-        padding-left: 14px;
-        padding-right: 10px;
-        spacing: 10px;
+        padding-left: 20px;
+        padding-right: 16px;
+        spacing: 12px;
 
         Glyph {
             source: root.icon;
-            icon-size: 16px;
+            icon-size: 18px;
+            tint: root.selected ? Theme.accent : Theme.text-secondary;
         }
 
         Text {
             text: root.label;
-            font-size: 12px;
-            color: Theme.text;
+            font-size: 13px;
+            font-weight: root.selected ? 600 : 400;
+            color: root.selected ? Theme.text : Theme.text-secondary;
             vertical-alignment: center;
             horizontal-stretch: 1;
             overflow: elide;
