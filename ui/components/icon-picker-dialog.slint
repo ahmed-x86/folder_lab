@@ -1,0 +1,297 @@
+import { Theme } from "../theme.slint";
+import { IconChoice } from "../types.slint";
+import { ModalButton } from "modal-button.slint";
+import { IconTile } from "icon-tile.slint";
+import { ScrollArea } from "scroll-area.slint";
+import { Glyph } from "glyph.slint";
+
+// Icon chooser: categories on the left, search + icon grid on the right.
+export component IconPickerDialog inherits Rectangle {
+    in property <[IconChoice]> icons;
+    in property <[string]> categories;
+    in property <string> category;
+    in property <string> selected;
+    in-out property <string> search: "";
+    in-out property <string> image-path: "";
+
+    callback category-changed(string);
+    callback search-changed(string);
+    callback icon-selected(string);
+    callback use-image(string);
+    callback accepted();
+    callback cancelled();
+
+    width: 100%;
+    height: 100%;
+    background: #00000066;
+
+    TouchArea {
+        width: 100%;
+        height: 100%;
+        clicked => { root.cancelled(); }
+    }
+
+    card := Rectangle {
+        width: min(680px, root.width - 40px);
+        height: min(500px, root.height - 40px);
+        x: (root.width - self.width) / 2;
+        y: (root.height - self.height) / 2;
+        border-radius: Theme.shape-xl;
+        background: Theme.surface-container-high;
+        drop-shadow-blur: 24px;
+        drop-shadow-color: #00000088;
+        drop-shadow-offset-y: 6px;
+
+        TouchArea {
+            width: 100%;
+            height: 100%;
+        }
+
+        VerticalLayout {
+            // ── Title bar ─────────────────────────────────────────────
+            HorizontalLayout {
+                height: 38px;
+                padding-left: 14px;
+                padding-right: 8px;
+
+                Text {
+                    text: "Choose Icon";
+                    font-size: 13px;
+                    font-weight: 600;
+                    color: Theme.text;
+                    vertical-alignment: center;
+                    horizontal-stretch: 1;
+                }
+
+                close := Rectangle {
+                    width: 32px;
+                    height: 32px;
+                    border-radius: 16px;
+                    background: close-touch.has-hover
+                        ? Theme.on-surface.with-alpha(Theme.state-hover)
+                        : transparent;
+
+                    Text {
+                        text: "×";
+                        width: 100%;
+                        height: 100%;
+                        font-size: 16px;
+                        color: Theme.text-secondary;
+                        horizontal-alignment: TextHorizontalAlignment.center;
+                        vertical-alignment: TextVerticalAlignment.center;
+                    }
+
+                    close-touch := TouchArea {
+                        mouse-cursor: MouseCursor.pointer;
+                        clicked => { root.cancelled(); }
+                    }
+                }
+            }
+
+            Rectangle { height: 1px; background: Theme.separator; }
+
+            HorizontalLayout {
+                vertical-stretch: 1;
+                spacing: 0px;
+
+                // ── Categories ───────────────────────────────────────
+                categories-list := Rectangle {
+                    width: 136px;
+                    background: Theme.surface-container;
+
+                    category-scroll := ScrollArea {
+                        content-width: parent.width;
+                        content-height: root.categories.length * 29px + 16px;
+
+                        VerticalLayout {
+                            width: parent.width;
+                            height: root.categories.length * 29px + 16px;
+                            padding-top: 8px;
+                            padding-bottom: 8px;
+                            spacing: 1px;
+
+                            for name in root.categories : Rectangle {
+                                height: 32px;
+                                border-radius: 16px;
+                                background: name == root.category
+                                    ? Theme.secondary-container
+                                    : (category-touch.has-hover
+                                        ? Theme.on-surface.with-alpha(Theme.state-hover)
+                                        : transparent);
+
+                                Text {
+                                    x: 12px;
+                                    y: 0px;
+                                    height: 100%;
+                                    text: name;
+                                    font-size: 11px;
+                                    color: name == root.category ? Theme.text : Theme.text-secondary;
+                                    vertical-alignment: TextVerticalAlignment.center;
+                                }
+
+                                category-touch := TouchArea {
+                                    mouse-cursor: MouseCursor.pointer;
+                                    clicked => { root.category-changed(name); }
+                                }
+                            }
+                        }
+                    }
+                }
+
+                Rectangle { width: 1px; background: Theme.separator; }
+
+                // ── Search + grid ────────────────────────────────────
+                right := Rectangle {
+                    horizontal-stretch: 1;
+
+                    property <int> grid-cols: max(1, floor((self.width - 24px) / 74px));
+                    property <int> grid-rows: ceil(root.icons.length / self.grid-cols);
+                    property <length> grid-h: self.grid-rows * 76px + 10px;
+
+                    VerticalLayout {
+                        padding: 8px;
+                        spacing: 8px;
+
+                        search-box := Rectangle {
+                            height: 36px;
+                            border-radius: 18px;
+                            background: Theme.surface-container-high;
+
+                            HorizontalLayout {
+                                padding-left: 10px;
+                                padding-right: 10px;
+                                spacing: 6px;
+
+                                Glyph {
+                                    source: @image-url("../icons/search.svg");
+                                    icon-size: 12px;
+                                    tint: Theme.text-secondary;
+                                }
+
+                                search-input := Rectangle {
+                                    horizontal-stretch: 1;
+
+                                    TextInput {
+                                        width: 100%;
+                                        height: 100%;
+                                        text: root.search;
+                                        font-size: 12px;
+                                        color: Theme.text;
+                                        vertical-alignment: center;
+                                        edited => { root.search-changed(self.text); }
+                                    }
+
+                                    // Placeholder, so the field reads as a search box.
+                                    if root.search == "" : Text {
+                                        x: 0px;
+                                        width: parent.width;
+                                        text: "Search icons…";
+                                        font-size: 12px;
+                                        color: Theme.text-muted;
+                                        vertical-alignment: center;
+                                        horizontal-alignment: TextHorizontalAlignment.left;
+                                    }
+                                }
+                            }
+                        }
+
+                        // Use an image file from disk as the icon instead of a
+                        // theme icon (`Icon=` in `.directory` accepts absolute
+                        // paths too, per the Desktop Entry spec).
+                        HorizontalLayout {
+                            spacing: 6px;
+
+                            image-box := Rectangle {
+                                height: 36px;
+                                horizontal-stretch: 1;
+                                border-radius: 18px;
+                                background: Theme.surface-container-high;
+
+                                HorizontalLayout {
+                                    padding-left: 10px;
+                                    padding-right: 10px;
+
+                                    image-input := Rectangle {
+                                        horizontal-stretch: 1;
+
+                                        TextInput {
+                                            width: 100%;
+                                            height: 100%;
+                                            text: root.image-path;
+                                            font-size: 12px;
+                                            color: Theme.text;
+                                            vertical-alignment: center;
+                                            edited => { root.image-path = self.text; }
+                                        }
+
+                                        if root.image-path == "" : Text {
+                                            x: 0px;
+                                            width: parent.width;
+                                            text: "Path to an image file…";
+                                            font-size: 12px;
+                                            color: Theme.text-muted;
+                                            vertical-alignment: center;
+                                            horizontal-alignment: TextHorizontalAlignment.left;
+                                        }
+                                    }
+                                }
+                            }
+
+                            ModalButton {
+                                label: "Use image";
+                                enabled: root.image-path != "";
+                                clicked => { root.use-image(root.image-path); }
+                            }
+                        }
+
+                        ScrollArea {
+                            vertical-stretch: 1;
+                            content-width: parent.width;
+                            content-height: right.grid-h;
+
+                            FlexboxLayout {
+                                padding: 4px;
+                                spacing: 2px;
+
+                                for icon in root.icons : IconTile {
+                                    choice: icon;
+                                    selected: icon.name == root.selected;
+                                    clicked => { root.icon-selected(icon.name); }
+                                }
+                            }
+                        }
+
+                        if root.icons.length == 0 : Text {
+                            text: "No icons match.";
+                            font-size: 11px;
+                            color: Theme.text-muted;
+                            horizontal-alignment: TextHorizontalAlignment.center;
+                        }
+                    }
+                }
+            }
+
+
+            Rectangle { height: 1px; background: Theme.separator; }
+
+            HorizontalLayout {
+                height: 44px;
+                padding-left: 16px;
+                padding-right: 16px;
+                spacing: 8px;
+                alignment: end;
+
+                ModalButton {
+                    label: "OK";
+                    primary: true;
+                    enabled: root.selected != "";
+                    clicked => { root.accepted(); }
+                }
+                ModalButton {
+                    label: "Cancel";
+                    clicked => { root.cancelled(); }
+                }
+            }
+        }
+    }
+}
