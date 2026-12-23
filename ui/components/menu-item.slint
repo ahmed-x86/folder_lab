@@ -1,11 +1,15 @@
 import { Theme } from "../theme.slint";
 
+// M3 menu item: 32dp row, 12dp leading/trailing space, 8% hover state layer.
 export component MenuItem inherits Rectangle {
     in property <string> label;
     callback clicked();
 
-    height: 28px;
-    background: touch.has-hover ? Theme.hover : transparent;
+    height: 32px;
+    border-radius: Theme.shape-xs;
+    background: touch.has-hover
+        ? Theme.on-surface.with-alpha(Theme.state-hover)
+        : transparent;
 
     HorizontalLayout {
         padding-left: 12px;
