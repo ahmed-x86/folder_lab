@@ -1,0 +1,76 @@
+import { Theme } from "../theme.slint";
+import { Glyph } from "glyph.slint";
+
+// Category item card on the main Settings page
+export component SettingsCategoryCard inherits Rectangle {
+    in property <string> title;
+    in property <string> subtitle;
+    in property <image> icon;
+    callback clicked();
+
+    height: 68px;
+    max-width: 640px;
+    border-radius: Theme.shape-m;
+    background: touch.has-hover ? Theme.surface-container-high : Theme.surface-container-low;
+
+    HorizontalLayout {
+        padding-left: 16px;
+        padding-right: 16px;
+        spacing: 14px;
+
+        VerticalLayout {
+            alignment: center;
+            horizontal-stretch: 0;
+
+            Rectangle {
+                width: 40px;
+                height: 40px;
+                border-radius: 20px;
+                background: Theme.secondary-container;
+
+                HorizontalLayout {
+                    alignment: center;
+
+                    Glyph {
+                        source: root.icon;
+                        icon-size: 20px;
+                        tint: Theme.mono-tint;
+                    }
+                }
+            }
+        }
+
+        VerticalLayout {
+            horizontal-stretch: 1;
+            alignment: center;
+            spacing: 2px;
+
+            Text {
+                text: root.title;
+                font-size: 13px;
+                font-weight: 600;
+                color: Theme.text;
+                horizontal-alignment: left;
+            }
+
+            Text {
+                text: root.subtitle;
+                font-size: 11px;
+                color: Theme.text-secondary;
+                horizontal-alignment: left;
+            }
+        }
+
+        Glyph {
+            source: @image-url("../icons/chevron-right.svg");
+            icon-size: 14px;
+            tint: Theme.mono-tint;
+            faded: 0.6;
+        }
+    }
+
+    touch := TouchArea {
+        mouse-cursor: MouseCursor.pointer;
+        clicked => { root.clicked(); }
+    }
+}
