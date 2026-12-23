@@ -1327,6 +1327,65 @@ fn update_details_for_selection(
     }
 }
 
+/// Loads `icon_name` (a theme icon name or an absolute image path) and applies
+/// it to the item shown in the properties dialog and to its row in the
+/// listing. Folder icons are remembered in `.directory` (Desktop Entry
+/// format). Returns false when the icon cannot be loaded.
+fn apply_item_icon(ui: &AppWindow, icon_theme: &IconTheme, icon_name: &str) -> bool {
+    if icon_name.is_empty() {
+        return false;
+    }
+    let icon = if icon_name.starts_with('/') {
+        slint::Image::load_from_path(Path::new(icon_name)).ok()
+    } else {
+        icon_theme.load_icon(icon_name, 64)
+    };
+    let Some(icon) = icon else { return false };
+
+    let mut props = ui.get_properties_data();
+    props.icon_name = icon_name.into();
+    props.icon = icon.clone();
+    let path = PathBuf::from(props.path.as_str());
+    let is_dir = props.is_dir;
+    ui.set_properties_data(props);
+
+    // Update the row in the current listing so the new icon shows at once.
+    let files = ui.get_files();
+    if let Some(model) = files.as_any().downcast_ref::<VecModel<FileEntry>>() {
+        for i in 0..model.row_count() {
+            if let Some(mut row) = model.row_data(i) {
+                if Path::new(row.path.as_str()) == path {
+                    row.icon = icon.clone();
+                    model.set_row_data(i, row);
+                    break;
+                }
+            }
+        }
+    }
+
+    // Keep the details pane in sync with the new icon too.
+    let selected = ui.get_selected_index();
+    if selected >= 0 {
+        if let Some(row) = ui.get_files().row_data(selected as usize) {
+            if Path::new(row.path.as_str()) == path {
+                let mut details = ui.get_selected_details();
+                if details.has_selection && !details.is_disk {
+                    details.icon = icon.clone();
+                    ui.set_selected_details(details);
+                }
+            }
+        }
+    }
+
+    // Folders remember their icon in `.directory`, the XDG way.
+    if is_dir {
+        if let Err(err) = xdg::set_folder_icon(&path, Some(icon_name)) {
+            eprintln!("folder-lab: could not save folder icon: {err}");
+        }
+    }
+    true
+}
+
 /// Loads the icons matching `search` from the cached category list and
 /// pushes them to the icon chooser. Loading is capped so huge themes stay
 /// responsive.
@@ -1380,7 +1439,13 @@ fn app_icon(icon_theme: &IconTheme, icon_name: &str) -> slint::Image {
 
 /// Fills the "Open with" chooser for `path`: MIME label, compatible apps (or
 /// all installed apps) and the default selection.
-fn fill_open_with(ui: &AppWindow, path: &Path, show_all: bool, icon_theme: &IconTheme) {
+fn fill_open_with(
+    ui: &AppWindow,
+    path: &Path,
+    show_all: bool,
+    icon_theme: &IconTheme,
+    all_apps: &Rc<RefCell<Vec<AppChoice>>>,
+) {
     let mime = xdg::mime_for_path(path);
     let matches = xdg::app_choices(&mime);
 
@@ -1415,9 +1480,27 @@ fn fill_open_with(ui: &AppWindow, path: &Path, show_all: bool, icon_theme: &Icon
         .to_string();
     ui.set_open_with_file(file_name.into());
     ui.set_open_with_mime(xdg::mime_description(&mime).into());
-    ui.set_open_with_apps(ModelRc::new(VecModel::from(choices)));
+    *all_apps.borrow_mut() = choices;
     ui.set_open_with_selected(default_id.into());
     ui.set_open_with_show_all(show_all);
+    let search = ui.get_open_with_search().to_string();
+    filter_open_with_apps(ui, all_apps, &search);
+}
+
+/// Shows only the applications whose name or desktop id matches `search`.
+fn filter_open_with_apps(ui: &AppWindow, all_apps: &Rc<RefCell<Vec<AppChoice>>>, search: &str) {
+    let needle = search.trim().to_lowercase();
+    let filtered: Vec<AppChoice> = all_apps
+        .borrow()
+        .iter()
+        .filter(|app| {
+            needle.is_empty()
+                || app.name.to_lowercase().contains(&needle)
+                || app.id.to_lowercase().contains(&needle)
+        })
+        .cloned()
+        .collect();
+    ui.set_open_with_apps(ModelRc::new(VecModel::from(filtered)));
 }
 
 fn main() -> Result<(), slint::PlatformError> {
@@ -2330,15 +2413,18 @@ fn main() -> Result<(), slint::PlatformError> {
     });
 
     let open_with_target: Rc<RefCell<Option<PathBuf>>> = Rc::new(RefCell::new(None));
+    let open_with_all_apps: Rc<RefCell<Vec<AppChoice>>> = Rc::new(RefCell::new(Vec::new()));
 
     let ui_weak = ui.as_weak();
     let icon_theme_clone = icon_theme.clone();
     let target_clone = open_with_target.clone();
+    let all_apps_clone = open_with_all_apps.clone();
     ui.on_open_with(move |name| {
         let Some(ui) = ui_weak.upgrade() else { return };
         let Some(path) = resolve_item_path(&ui, name.as_str()) else { return };
         *target_clone.borrow_mut() = Some(path.clone());
-        fill_open_with(&ui, &path, false, &icon_theme_clone);
+        ui.set_open_with_search("".into());
+        fill_open_with(&ui, &path, false, &icon_theme_clone, &all_apps_clone);
         ui.set_open_with_set_default(false);
         ui.set_open_with_visible(true);
     });
@@ -2346,11 +2432,12 @@ fn main() -> Result<(), slint::PlatformError> {
     let ui_weak = ui.as_weak();
     let icon_theme_clone = icon_theme.clone();
     let target_clone = open_with_target.clone();
+    let all_apps_clone = open_with_all_apps.clone();
     ui.on_show_all_requested(move |show_all| {
         let Some(ui) = ui_weak.upgrade() else { return };
         let Some(path) = target_clone.borrow().clone() else { return };
         let selected = ui.get_open_with_selected().to_string();
-        fill_open_with(&ui, &path, show_all, &icon_theme_clone);
+        fill_open_with(&ui, &path, show_all, &icon_theme_clone, &all_apps_clone);
         let apps = ui.get_open_with_apps();
         let still_listed = (0..apps.row_count())
             .filter_map(|i| apps.row_data(i))
@@ -2358,6 +2445,14 @@ fn main() -> Result<(), slint::PlatformError> {
         if still_listed {
             ui.set_open_with_selected(selected.into());
         }
+    });
+
+    let ui_weak = ui.as_weak();
+    let all_apps_clone = open_with_all_apps.clone();
+    ui.on_open_with_search_changed(move |text| {
+        let Some(ui) = ui_weak.upgrade() else { return };
+        ui.set_open_with_search(text.clone());
+        filter_open_with_apps(&ui, &all_apps_clone, &text);
     });
 
     let ui_weak = ui.as_weak();
@@ -3370,6 +3465,7 @@ fn main() -> Result<(), slint::PlatformError> {
         ui.set_icon_picker_categories(ModelRc::new(VecModel::from(categories)));
         ui.set_icon_picker_category(default_category.into());
         ui.set_icon_picker_search("".into());
+        ui.set_icon_picker_image_path("".into());
         ui.set_icon_picker_selected(ui.get_properties_data().icon_name);
         *picker_names_clone.borrow_mut() = icon_theme_clone.icon_names(default_category);
         refresh_icon_picker(&ui, &icon_theme_clone, "", &picker_names_clone);
@@ -3408,37 +3504,22 @@ fn main() -> Result<(), slint::PlatformError> {
     ui.on_icon_picker_accepted(move || {
         let Some(ui) = ui_weak.upgrade() else { return };
         let icon_name = ui.get_icon_picker_selected().to_string();
-        if icon_name.is_empty() {
-            return;
-        }
-        let Some(icon) = icon_theme_clone.load_icon(&icon_name, 64) else { return };
+        apply_item_icon(&ui, &icon_theme_clone, &icon_name);
+    });
 
-        let mut props = ui.get_properties_data();
-        props.icon_name = icon_name.as_str().into();
-        props.icon = icon.clone();
-        let path = PathBuf::from(props.path.as_str());
-        let is_dir = props.is_dir;
-        ui.set_properties_data(props);
-
-        // Update the row in the current listing so the new icon shows at once.
-        let files = ui.get_files();
-        if let Some(model) = files.as_any().downcast_ref::<VecModel<FileEntry>>() {
-            for i in 0..model.row_count() {
-                if let Some(mut row) = model.row_data(i) {
-                    if Path::new(row.path.as_str()) == path {
-                        row.icon = icon.clone();
-                        model.set_row_data(i, row);
-                        break;
-                    }
-                }
-            }
-        }
-
-        // Folders remember their icon in `.directory`, the XDG way.
-        if is_dir {
-            if let Err(err) = xdg::set_folder_icon(&path, Some(&icon_name)) {
-                eprintln!("folder-lab: could not save folder icon: {err}");
-            }
+    let ui_weak = ui.as_weak();
+    let icon_theme_clone = icon_theme.clone();
+    ui.on_icon_picker_use_image(move |path| {
+        let Some(ui) = ui_weak.upgrade() else { return };
+        let expanded = if let Some(rest) = path.strip_prefix("~/") {
+            xdg::home_dir()
+                .map(|home| home.join(rest).to_string_lossy().into_owned())
+                .unwrap_or_else(|| path.to_string())
+        } else {
+            path.to_string()
+        };
+        if apply_item_icon(&ui, &icon_theme_clone, &expanded) {
+            ui.set_icon_picker_visible(false);
         }
     });
 
