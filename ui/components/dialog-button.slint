@@ -1,0 +1,43 @@
+import { Theme } from "../theme.slint";
+
+export component DialogButton inherits Rectangle {
+    in property <string> label;
+    in property <bool> primary: false;
+    in property <bool> enabled: true;
+    callback clicked();
+
+    height: 40px;
+    min-width: 88px;
+    border-radius: self.height / 2;
+    background: !root.enabled
+        ? Theme.on-surface.with-alpha(0.12)
+        : (root.primary
+            ? (touch.has-hover ? Theme.primary.mix(Theme.on-primary, 0.92) : Theme.primary)
+            : (touch.has-hover ? Theme.primary.with-alpha(Theme.state-hover) : transparent));
+
+    HorizontalLayout {
+        alignment: center;
+        padding-left: 12px;
+        padding-right: 12px;
+
+        Text {
+            text: root.label;
+            font-size: 12px;
+            font-weight: 500;
+            color: !root.enabled
+                ? Theme.on-surface.with-alpha(0.38)
+                : (root.primary ? Theme.on-primary : Theme.primary);
+            horizontal-alignment: TextHorizontalAlignment.center;
+            vertical-alignment: TextVerticalAlignment.center;
+        }
+    }
+
+    touch := TouchArea {
+        mouse-cursor: root.enabled ? MouseCursor.pointer : MouseCursor.default;
+        clicked => {
+            if (root.enabled) {
+                root.clicked();
+            }
+        }
+    }
+}
