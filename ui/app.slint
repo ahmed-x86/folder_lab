@@ -87,6 +87,7 @@ export component AppWindow inherits Window {
     in-out property <[string]> icon-picker-categories;
     in-out property <string> icon-picker-category: "";
     in-out property <string> icon-picker-search: "";
+    in-out property <string> icon-picker-image-path: "";
     in-out property <string> icon-picker-selected: "";
 
     // "Open with" chooser. Rust fills the app list and MIME label.
@@ -97,6 +98,7 @@ export component AppWindow inherits Window {
     in-out property <string> open-with-selected: "";
     in-out property <bool> open-with-set-default: false;
     in-out property <bool> open-with-show-all: false;
+    in-out property <string> open-with-search: "";
 
     // "Show → Hidden items" state, mirrored from the Rust filesystem state.
     in-out property <bool> show-hidden: false;
@@ -143,6 +145,7 @@ export component AppWindow inherits Window {
     callback open-with(string);
     callback launch-app(string, bool);
     callback show-all-requested(bool);
+    callback open-with-search-changed(string);
 
     // Navigation callbacks
     callback navigate-to(string);
@@ -226,6 +229,7 @@ export component AppWindow inherits Window {
     callback icon-picker-category-changed(string);
     callback icon-picker-search-changed(string);
     callback icon-picker-icon-selected(string);
+    callback icon-picker-use-image(string);
     callback icon-picker-accepted();
     callback icon-picker-cancelled();
     callback open-item-location();
@@ -614,10 +618,12 @@ export component AppWindow inherits Window {
         category: root.icon-picker-category;
         selected: root.icon-picker-selected;
         search: root.icon-picker-search;
+        image-path: root.icon-picker-image-path;
 
         category-changed(name) => { root.icon-picker-category-changed(name); }
         search-changed(text) => { root.icon-picker-search-changed(text); }
         icon-selected(name) => { root.icon-picker-icon-selected(name); }
+        use-image(path) => { root.icon-picker-use-image(path); }
         accepted => {
             root.icon-picker-visible = false;
             root.icon-picker-accepted();
@@ -636,10 +642,12 @@ export component AppWindow inherits Window {
         selected-id: root.open-with-selected;
         set-default: root.open-with-set-default;
         show-all: root.open-with-show-all;
+        search: root.open-with-search;
 
         app-selected(id) => { root.open-with-selected = id; }
         set-default-toggled => { root.open-with-set-default = !root.open-with-set-default; }
         show-all-requested(show-all) => { root.show-all-requested(show-all); }
+        search-changed(text) => { root.open-with-search-changed(text); }
         accepted => {
             root.open-with-visible = false;
             root.launch-app(root.open-with-selected, root.open-with-set-default);
