@@ -1,0 +1,42 @@
+import { Theme } from "../theme.slint";
+
+// Tab button used by the properties dialog header.
+export component PropTab inherits Rectangle {
+    in property <string> label;
+    in property <bool> active: false;
+    callback clicked();
+
+    height: 40px;
+    min-width: 96px;
+    background: touch.has-hover
+        ? Theme.on-surface.with-alpha(Theme.state-hover)
+        : transparent;
+
+    HorizontalLayout {
+        alignment: center;
+        padding-left: 14px;
+        padding-right: 14px;
+
+        Text {
+            text: root.label;
+            font-size: 12px;
+            font-weight: root.active ? 700 : 500;
+            color: root.active ? Theme.primary : Theme.text-secondary;
+            vertical-alignment: center;
+        }
+    }
+
+    if root.active : Rectangle {
+        height: 3px;
+        x: 12px;
+        width: parent.width - 24px;
+        border-radius: 1.5px;
+        y: parent.height - self.height;
+        background: Theme.primary;
+    }
+
+    touch := TouchArea {
+        mouse-cursor: MouseCursor.pointer;
+        clicked => { root.clicked(); }
+    }
+}
