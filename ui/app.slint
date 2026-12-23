@@ -1,5 +1,5 @@
 import { Theme, ThemePreference } from "theme.slint";
-import { DiskInfo, FileDetails, FileEntry, BrowseState, ViewMode, SortField, SortOrder, AppChoice, PinnedFolder, ItemProperties, TabItem } from "types.slint";
+import { DiskInfo, FileDetails, FileEntry, BrowseState, ViewMode, SortField, SortOrder, AppChoice, PinnedFolder, ItemProperties, IconChoice, TabItem } from "types.slint";
 import { TabsBar } from "sections/tabs-bar.slint";
 import { CommandBar } from "sections/command-bar.slint";
 import { AddressBar } from "sections/address-bar.slint";
@@ -12,10 +12,10 @@ import { SettingsPage } from "sections/settings-page.slint";
 import { ViewMenuOverlay } from "components/view-menu.slint";
 import { ContextMenuOverlay } from "components/context-menu.slint";
 import { OpenWithDialog } from "components/open-with-dialog.slint";
-import { RenameDialog, ConfirmDialog, PropertiesDialog } from "components/dialogs.slint";
+import { RenameDialog, ConfirmDialog, PropertiesDialog, IconPickerDialog } from "components/dialogs.slint";
 import { ViewModeUtils } from "view-mode-utils.slint";
 
-export { DiskInfo, FileDetails, FileEntry, BrowseState, ViewMode, SortField, SortOrder, AppChoice, PinnedFolder, ItemProperties, TabItem, Theme, ThemePreference }
+export { DiskInfo, FileDetails, FileEntry, BrowseState, ViewMode, SortField, SortOrder, AppChoice, PinnedFolder, ItemProperties, IconChoice, TabItem, Theme, ThemePreference }
 
 export component AppWindow inherits Window {
     title: root.browse-state == BrowseState.Trash
@@ -80,6 +80,14 @@ export component AppWindow inherits Window {
 
     in-out property <bool> properties-visible: false;
     in-out property <ItemProperties> properties-data;
+
+    // Icon chooser opened from the properties dialog.
+    in-out property <bool> icon-picker-visible: false;
+    in-out property <[IconChoice]> icon-picker-icons;
+    in-out property <[string]> icon-picker-categories;
+    in-out property <string> icon-picker-category: "";
+    in-out property <string> icon-picker-search: "";
+    in-out property <string> icon-picker-selected: "";
 
     // "Open with" chooser. Rust fills the app list and MIME label.
     in-out property <bool> open-with-visible: false;
@@ -214,6 +222,12 @@ export component AppWindow inherits Window {
     callback create-shortcut();
     callback open-properties();
     callback apply-properties-permissions(bool, bool, bool, bool, bool, bool, bool, bool, bool);
+    callback icon-picker-requested();
+    callback icon-picker-category-changed(string);
+    callback icon-picker-search-changed(string);
+    callback icon-picker-icon-selected(string);
+    callback icon-picker-accepted();
+    callback icon-picker-cancelled();
     callback open-item-location();
     callback prepare-context-menu(string);
     callback new-tab();
@@ -583,10 +597,35 @@ export component AppWindow inherits Window {
 
     if root.properties-visible : PropertiesDialog {
         props <=> root.properties-data;
+        icon-clicked => { root.icon-picker-requested(); }
         apply-permissions(or, ow, ox, gr, gw, gx, tr, tw, tx) => {
             root.apply-properties-permissions(or, ow, ox, gr, gw, gx, tr, tw, tx);
         }
-        closed => { root.properties-visible = false; }
+        closed => {
+            root.icon-picker-visible = false;
+            root.properties-visible = false;
+        }
+    }
+
+    // Icon chooser, drawn above the properties dialog.
+    if root.icon-picker-visible : IconPickerDialog {
+        icons: root.icon-picker-icons;
+        categories: root.icon-picker-categories;
+        category: root.icon-picker-category;
+        selected: root.icon-picker-selected;
+        search: root.icon-picker-search;
+
+        category-changed(name) => { root.icon-picker-category-changed(name); }
+        search-changed(text) => { root.icon-picker-search-changed(text); }
+        icon-selected(name) => { root.icon-picker-icon-selected(name); }
+        accepted => {
+            root.icon-picker-visible = false;
+            root.icon-picker-accepted();
+        }
+        cancelled => {
+            root.icon-picker-visible = false;
+            root.icon-picker-cancelled();
+        }
     }
 
     // Application chooser, drawn above everything else.
