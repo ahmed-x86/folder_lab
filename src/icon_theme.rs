@@ -43,6 +43,8 @@ enum DirType {
 struct IconDir {
     /// المسار النسبي كما ورد في Directories=، مثل "32x32/places".
     relative_path: String,
+    /// سياق المجلد من Context= (Places, MimeTypes, Applications, ...).
+    context: String,
     size: u32,
     scale: u32,
     min_size: u32,
@@ -394,6 +396,7 @@ fn parse_icon_dir(content: &str, section: &str) -> IconDir {
 
     IconDir {
         relative_path: section.to_string(),
+        context: get("Context").unwrap_or("").to_string(),
         size,
         scale,
         min_size,
@@ -603,6 +606,56 @@ impl IconTheme {
         None
     }
 
+    /// أسماء السياقات الموجودة في سلسلة الثيم (Places, MimeTypes, ...)
+    /// لاستخدامها في قائمة اختيار الأيقونة.
+    pub fn contexts(&self) -> Vec<String> {
+        let mut seen = HashSet::new();
+        let mut contexts = Vec::new();
+        for theme in &self.themes {
+            for dir in &theme.dirs {
+                if dir.context.is_empty() {
+                    continue;
+                }
+                if seen.insert(dir.context.clone()) {
+                    contexts.push(dir.context.clone());
+                }
+            }
+        }
+        contexts.sort();
+        contexts
+    }
+
+    /// كل أسماء الأيقونات المتاحة في سياق معيّن، من أعلى ثيم أولوية إلى
+    /// أدناه، بلا تكرار. `context` فارغ أو "All" يعني كل السياقات.
+    pub fn icon_names(&self, context: &str) -> Vec<String> {
+        let all = context.is_empty() || context.eq_ignore_ascii_case("all");
+        let mut seen = HashSet::new();
+        let mut names = Vec::new();
+        for theme in &self.themes {
+            for dir in &theme.dirs {
+                if !all && !dir.context.eq_ignore_ascii_case(context) {
+                    continue;
+                }
+                let Some(files) = theme.file_index.get(&dir.relative_path) else {
+                    continue;
+                };
+                for file in files {
+                    let Some((stem, ext)) = file.rsplit_once('.') else {
+                        continue;
+                    };
+                    if !EXTENSIONS.contains(&ext) {
+                        continue;
+                    }
+                    if seen.insert(stem.to_string()) {
+                        names.push(stem.to_string());
+                    }
+                }
+            }
+        }
+        names.sort();
+        names
+    }
+
     /// يحمّل الأيقونة من القرص إلى `slint::Image`، باستخدام كاش واحد
     /// يغطي "البحث عن المسار + القراءة من القرص + الإدراج" ضمن استعارة
     /// (borrow) واحدة لـ `RefCell`، فلا يمكن لعمليتي بحث متزامنتين لنفس
@@ -645,6 +698,17 @@ impl IconTheme {
 
     pub fn icon_for_file(&self, path: &Path, is_dir: bool) -> Image {
         if is_dir {
+            // A folder's `.directory` file (Desktop Entry format) can name a
+            // custom icon; it wins over the name-based folder icon.
+            if let Some(custom) = crate::xdg::folder_icon(path) {
+                if custom.starts_with('/') {
+                    if let Ok(img) = Image::load_from_path(Path::new(&custom)) {
+                        return img;
+                    }
+                } else if let Some(img) = self.load_icon(&custom, 64) {
+                    return img;
+                }
+            }
             let name = path.file_name().unwrap_or_default().to_string_lossy();
             return self.icon_for_folder(&name);
         }
@@ -732,6 +796,7 @@ mod tests {
     fn test_size_distance_exact_match_is_zero() {
         let dir = IconDir {
             relative_path: "32x32/places".into(),
+            context: "Places".into(),
             size: 32,
             scale: 1,
             min_size: 32,
@@ -747,6 +812,7 @@ mod tests {
     fn test_scalable_matches_within_range() {
         let dir = IconDir {
             relative_path: "scalable/places".into(),
+            context: "Places".into(),
             size: 48,
             scale: 1,
             min_size: 16,
