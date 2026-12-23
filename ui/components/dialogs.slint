@@ -1,5 +1,7 @@
 import { Theme } from "../theme.slint";
-import { ItemProperties } from "../types.slint";
+import { ItemProperties, IconChoice } from "../types.slint";
+import { ScrollArea } from "./scroll-area.slint";
+import { Glyph } from "./glyph.slint";
 
 component ModalButton inherits Rectangle {
     in property <string> label;
@@ -271,11 +273,71 @@ export component ConfirmDialog inherits Rectangle {
     }
 }
 
+
+// Tab button used by the properties dialog header.
+component PropTab inherits Rectangle {
+    in property <string> label;
+    in property <bool> active: false;
+    callback clicked();
+
+    height: 30px;
+    min-width: 96px;
+    background: root.active ? Theme.bg : transparent;
+
+    HorizontalLayout {
+        alignment: center;
+        padding-left: 14px;
+        padding-right: 14px;
+
+        Text {
+            text: root.label;
+            font-size: 12px;
+            color: root.active ? Theme.text : Theme.text-secondary;
+            vertical-alignment: center;
+        }
+    }
+
+    if root.active : Rectangle {
+        height: 2px;
+        y: parent.height - self.height;
+        background: Theme.accent;
+    }
+
+    touch := TouchArea {
+        mouse-cursor: MouseCursor.pointer;
+        clicked => { root.clicked(); }
+    }
+}
+
+// One "Label: value" line in the properties tabs.
+component PropRow inherits HorizontalLayout {
+    in property <string> label;
+    in property <string> value;
+    spacing: 8px;
+
+    Text {
+        text: root.label;
+        font-size: 11px;
+        color: Theme.text-secondary;
+        width: 110px;
+    }
+    Text {
+        text: root.value;
+        font-size: 11px;
+        color: Theme.text;
+        overflow: TextOverflow.elide;
+        horizontal-stretch: 1;
+    }
+}
+
 export component PropertiesDialog inherits Rectangle {
     in-out property <ItemProperties> props;
 
+    callback icon-clicked();
     callback apply-permissions(bool, bool, bool, bool, bool, bool, bool, bool, bool);
     callback closed();
+
+    property <int> tab: 0;
 
     width: 100%;
     height: 100%;
@@ -288,7 +350,7 @@ export component PropertiesDialog inherits Rectangle {
     }
 
     card := Rectangle {
-        width: min(440px, root.width - 40px);
+        width: min(540px, root.width - 40px);
         height: layout.preferred-height;
         x: (root.width - self.width) / 2;
         y: (root.height - self.height) / 2;
@@ -306,18 +368,32 @@ export component PropertiesDialog inherits Rectangle {
         }
 
         layout := VerticalLayout {
-            padding: 18px;
-            spacing: 12px;
+            padding: 16px;
+            spacing: 10px;
 
-            // Header
+            // ── Header: clickable icon + name ───────────────────────────
             HorizontalLayout {
                 spacing: 12px;
 
-                if root.props.icon.width > 0 : Image {
-                    source: root.props.icon;
-                    width: 40px;
-                    height: 40px;
-                    image-fit: ImageFit.contain;
+                icon-box := Rectangle {
+                    width: 52px;
+                    height: 52px;
+                    border-radius: 6px;
+                    background: icon-touch.has-hover ? Theme.hover : transparent;
+
+                    Image {
+                        x: 6px;
+                        y: 6px;
+                        width: 40px;
+                        height: 40px;
+                        source: root.props.icon;
+                        image-fit: ImageFit.contain;
+                    }
+
+                    icon-touch := TouchArea {
+                        mouse-cursor: MouseCursor.pointer;
+                        clicked => { root.icon-clicked(); }
+                    }
                 }
 
                 VerticalLayout {
@@ -341,58 +417,46 @@ export component PropertiesDialog inherits Rectangle {
                 }
             }
 
-            Rectangle { height: 1px; background: Theme.separator; }
+            // ── Tabs ───────────────────────────────────────────────────
+            HorizontalLayout {
+                spacing: 2px;
 
-            // Metadata
-            VerticalLayout {
-                spacing: 6px;
-
-                HorizontalLayout {
-                    spacing: 8px;
-                    Text { text: "Location:"; font-size: 11px; color: Theme.text-secondary; width: 92px; }
-                    Text { text: root.props.path; font-size: 11px; color: Theme.text; overflow: TextOverflow.elide; horizontal-stretch: 1; }
-                }
-                HorizontalLayout {
-                    spacing: 8px;
-                    Text { text: "Size:"; font-size: 11px; color: Theme.text-secondary; width: 92px; }
-                    Text { text: root.props.size; font-size: 11px; color: Theme.text; overflow: TextOverflow.elide; horizontal-stretch: 1; }
-                }
-                HorizontalLayout {
-                    spacing: 8px;
-                    Text { text: "Modified:"; font-size: 11px; color: Theme.text-secondary; width: 92px; }
-                    Text { text: root.props.date-modified; font-size: 11px; color: Theme.text; overflow: TextOverflow.elide; horizontal-stretch: 1; }
-                }
-                HorizontalLayout {
-                    spacing: 8px;
-                    Text { text: "Owner / Group:"; font-size: 11px; color: Theme.text-secondary; width: 92px; }
-                    Text { text: "\{root.props.owner} : \{root.props.group}"; font-size: 11px; color: Theme.text; overflow: TextOverflow.elide; horizontal-stretch: 1; }
-                }
+                PropTab { label: "General"; active: root.tab == 0; clicked => { root.tab = 0; } }
+                PropTab { label: "Permissions"; active: root.tab == 1; clicked => { root.tab = 1; } }
+                PropTab { label: "Details"; active: root.tab == 2; clicked => { root.tab = 2; } }
             }
 
-            if root.props.can-chmod : Rectangle { height: 1px; background: Theme.separator; }
+            Rectangle { height: 1px; background: Theme.separator; }
 
-            if root.props.can-chmod : VerticalLayout {
+            // ── General ───────────────────────────────────────────────
+            if root.tab == 0 : VerticalLayout {
+                spacing: 6px;
+                PropRow { label: "Type:"; value: root.props.file-type; }
+                PropRow { label: "Location:"; value: root.props.path; }
+                PropRow { label: "Size:"; value: root.props.size; }
+                PropRow { label: "Size on disk:"; value: root.props.size-on-disk; }
+                if root.props.items != "" : PropRow { label: "Contains:"; value: root.props.items; }
+                PropRow { label: "Modified:"; value: root.props.date-modified; }
+                PropRow { label: "Created:"; value: root.props.date-created; }
+                PropRow { label: "Accessed:"; value: root.props.date-accessed; }
+            }
+
+            // ── Permissions ───────────────────────────────────────────
+            if root.tab == 1 : VerticalLayout {
                 spacing: 6px;
 
                 HorizontalLayout {
-                    Text {
-                        text: "Permissions";
-                        font-size: 12px;
-                        font-weight: 600;
-                        color: Theme.text;
-                        horizontal-stretch: 1;
-                    }
-                    Text {
-                        text: "chmod \{root.props.octal-mode}";
-                        font-size: 11px;
-                        color: Theme.text-secondary;
-                    }
+                    spacing: 8px;
+                    Text { text: "Owner / Group:"; font-size: 11px; color: Theme.text-secondary; width: 110px; }
+                    Text { text: "\{root.props.owner} : \{root.props.group}"; font-size: 11px; color: Theme.text; horizontal-stretch: 1; }
+                    if root.props.octal-mode != "" : Text { text: "chmod \{root.props.octal-mode}"; font-size: 11px; color: Theme.text-secondary; }
                 }
 
-                // Header row
+                Rectangle { height: 6px; background: transparent; }
+
                 HorizontalLayout {
                     spacing: 8px;
-                    Text { text: ""; width: 92px; }
+                    Text { text: ""; width: 110px; }
                     Text { text: "Read"; font-size: 11px; color: Theme.text-secondary; width: 52px; horizontal-alignment: center; }
                     Text { text: "Write"; font-size: 11px; color: Theme.text-secondary; width: 52px; horizontal-alignment: center; }
                     Text { text: "Exec"; font-size: 11px; color: Theme.text-secondary; width: 52px; horizontal-alignment: center; }
@@ -400,26 +464,54 @@ export component PropertiesDialog inherits Rectangle {
 
                 HorizontalLayout {
                     spacing: 8px;
-                    Text { text: "Owner"; font-size: 11px; color: Theme.text; width: 92px; vertical-alignment: center; }
-                    HorizontalLayout { width: 52px; alignment: center; PermCheck { checked <=> root.props.owner-r; } }
-                    HorizontalLayout { width: 52px; alignment: center; PermCheck { checked <=> root.props.owner-w; } }
-                    HorizontalLayout { width: 52px; alignment: center; PermCheck { checked <=> root.props.owner-x; } }
+                    Text { text: "Owner"; font-size: 11px; color: Theme.text; width: 110px; vertical-alignment: center; }
+                    HorizontalLayout { width: 52px; alignment: center; PermCheck { checked <=> root.props.owner-r; enabled: root.props.can-chmod; } }
+                    HorizontalLayout { width: 52px; alignment: center; PermCheck { checked <=> root.props.owner-w; enabled: root.props.can-chmod; } }
+                    HorizontalLayout { width: 52px; alignment: center; PermCheck { checked <=> root.props.owner-x; enabled: root.props.can-chmod; } }
                 }
 
                 HorizontalLayout {
                     spacing: 8px;
-                    Text { text: "Group"; font-size: 11px; color: Theme.text; width: 92px; vertical-alignment: center; }
-                    HorizontalLayout { width: 52px; alignment: center; PermCheck { checked <=> root.props.group-r; } }
-                    HorizontalLayout { width: 52px; alignment: center; PermCheck { checked <=> root.props.group-w; } }
-                    HorizontalLayout { width: 52px; alignment: center; PermCheck { checked <=> root.props.group-x; } }
+                    Text { text: "Group"; font-size: 11px; color: Theme.text; width: 110px; vertical-alignment: center; }
+                    HorizontalLayout { width: 52px; alignment: center; PermCheck { checked <=> root.props.group-r; enabled: root.props.can-chmod; } }
+                    HorizontalLayout { width: 52px; alignment: center; PermCheck { checked <=> root.props.group-w; enabled: root.props.can-chmod; } }
+                    HorizontalLayout { width: 52px; alignment: center; PermCheck { checked <=> root.props.group-x; enabled: root.props.can-chmod; } }
                 }
 
                 HorizontalLayout {
                     spacing: 8px;
-                    Text { text: "Others"; font-size: 11px; color: Theme.text; width: 92px; vertical-alignment: center; }
-                    HorizontalLayout { width: 52px; alignment: center; PermCheck { checked <=> root.props.other-r; } }
-                    HorizontalLayout { width: 52px; alignment: center; PermCheck { checked <=> root.props.other-w; } }
-                    HorizontalLayout { width: 52px; alignment: center; PermCheck { checked <=> root.props.other-x; } }
+                    Text { text: "Others"; font-size: 11px; color: Theme.text; width: 110px; vertical-alignment: center; }
+                    HorizontalLayout { width: 52px; alignment: center; PermCheck { checked <=> root.props.other-r; enabled: root.props.can-chmod; } }
+                    HorizontalLayout { width: 52px; alignment: center; PermCheck { checked <=> root.props.other-w; enabled: root.props.can-chmod; } }
+                    HorizontalLayout { width: 52px; alignment: center; PermCheck { checked <=> root.props.other-x; enabled: root.props.can-chmod; } }
+                }
+
+                if !root.props.can-chmod : Text {
+                    text: "You are not allowed to change permissions of this item.";
+                    font-size: 11px;
+                    color: Theme.text-muted;
+                }
+            }
+
+            // ── Details ───────────────────────────────────────────────
+            if root.tab == 2 : VerticalLayout {
+                spacing: 6px;
+                PropRow { label: "Type:"; value: root.props.file-type; }
+                PropRow { label: "MIME type:"; value: root.props.mime-type; }
+                PropRow { label: "Size:"; value: root.props.size; }
+                PropRow { label: "Size on disk:"; value: root.props.size-on-disk; }
+                if root.props.items != "" : PropRow { label: "Contains:"; value: root.props.items; }
+                PropRow { label: "Modified:"; value: root.props.date-modified; }
+                PropRow { label: "Created:"; value: root.props.date-created; }
+                PropRow { label: "Accessed:"; value: root.props.date-accessed; }
+                PropRow { label: "Filesystem:"; value: root.props.fs-type; }
+                PropRow { label: "Mounted on:"; value: root.props.mount-point; }
+                PropRow { label: "Device:"; value: root.props.device; }
+                PropRow {
+                    label: "Free space:";
+                    value: root.props.total-space == ""
+                        ? "-"
+                        : "\{root.props.free-space} free of \{root.props.total-space}";
                 }
             }
 
@@ -429,7 +521,7 @@ export component PropertiesDialog inherits Rectangle {
                 alignment: end;
                 spacing: 8px;
 
-                if root.props.can-chmod : ModalButton {
+                if root.tab == 1 && root.props.can-chmod : ModalButton {
                     label: "Apply";
                     primary: true;
                     clicked => {
@@ -449,6 +541,290 @@ export component PropertiesDialog inherits Rectangle {
                 ModalButton {
                     label: "Close";
                     clicked => { root.closed(); }
+                }
+            }
+        }
+    }
+}
+
+// One icon tile in the icon chooser grid.
+component IconTile inherits Rectangle {
+    in property <IconChoice> choice;
+    in property <bool> selected: false;
+    callback clicked();
+
+    width: 72px;
+    height: 74px;
+    border-radius: 6px;
+    border-width: 1px;
+    border-color: root.selected ? Theme.accent.with-alpha(0.6) : transparent;
+    background: root.selected
+        ? Theme.selected
+        : (touch.has-hover ? Theme.hover : transparent);
+
+    VerticalLayout {
+        padding: 4px;
+        spacing: 2px;
+
+        HorizontalLayout {
+            alignment: center;
+            Image {
+                source: root.choice.icon;
+                width: 30px;
+                height: 30px;
+                image-fit: ImageFit.contain;
+            }
+        }
+
+        Text {
+            text: root.choice.name;
+            font-size: 9px;
+            color: Theme.text;
+            horizontal-alignment: TextHorizontalAlignment.center;
+            vertical-alignment: TextVerticalAlignment.top;
+            wrap: word-wrap;
+            max-lines: 2;
+            overflow: TextOverflow.elide;
+        }
+    }
+
+    touch := TouchArea {
+        mouse-cursor: MouseCursor.pointer;
+        clicked => { root.clicked(); }
+    }
+}
+
+// Icon chooser: categories on the left, search + icon grid on the right.
+export component IconPickerDialog inherits Rectangle {
+    in property <[IconChoice]> icons;
+    in property <[string]> categories;
+    in property <string> category;
+    in property <string> selected;
+    in-out property <string> search: "";
+
+    callback category-changed(string);
+    callback search-changed(string);
+    callback icon-selected(string);
+    callback accepted();
+    callback cancelled();
+
+    width: 100%;
+    height: 100%;
+    background: #00000066;
+
+    TouchArea {
+        width: 100%;
+        height: 100%;
+        clicked => { root.cancelled(); }
+    }
+
+    card := Rectangle {
+        width: min(680px, root.width - 40px);
+        height: min(500px, root.height - 40px);
+        x: (root.width - self.width) / 2;
+        y: (root.height - self.height) / 2;
+        border-radius: 8px;
+        border-width: 1px;
+        border-color: Theme.field-border;
+        background: Theme.bg;
+        drop-shadow-blur: 24px;
+        drop-shadow-color: #00000088;
+        drop-shadow-offset-y: 6px;
+
+        TouchArea {
+            width: 100%;
+            height: 100%;
+        }
+
+        VerticalLayout {
+            // ── Title bar ─────────────────────────────────────────────
+            HorizontalLayout {
+                height: 38px;
+                padding-left: 14px;
+                padding-right: 8px;
+
+                Text {
+                    text: "Choose Icon";
+                    font-size: 13px;
+                    font-weight: 600;
+                    color: Theme.text;
+                    vertical-alignment: center;
+                    horizontal-stretch: 1;
+                }
+
+                close := Rectangle {
+                    width: 26px;
+                    height: 26px;
+                    border-radius: 4px;
+                    background: close-touch.has-hover ? Theme.hover : transparent;
+
+                    Text {
+                        text: "×";
+                        width: 100%;
+                        height: 100%;
+                        font-size: 16px;
+                        color: Theme.text-secondary;
+                        horizontal-alignment: TextHorizontalAlignment.center;
+                        vertical-alignment: TextVerticalAlignment.center;
+                    }
+
+                    close-touch := TouchArea {
+                        mouse-cursor: MouseCursor.pointer;
+                        clicked => { root.cancelled(); }
+                    }
+                }
+            }
+
+            Rectangle { height: 1px; background: Theme.separator; }
+
+            HorizontalLayout {
+                vertical-stretch: 1;
+                spacing: 0px;
+
+                // ── Categories ───────────────────────────────────────
+                categories-list := Rectangle {
+                    width: 136px;
+                    background: Theme.sidebar-bg;
+
+                    category-scroll := ScrollArea {
+                        content-width: parent.width;
+                        content-height: root.categories.length * 29px + 16px;
+
+                        VerticalLayout {
+                            width: parent.width;
+                            height: root.categories.length * 29px + 16px;
+                            padding-top: 8px;
+                            padding-bottom: 8px;
+                            spacing: 1px;
+
+                            for name in root.categories : Rectangle {
+                                height: 28px;
+                                background: name == root.category
+                                    ? Theme.selected
+                                    : (category-touch.has-hover ? Theme.hover : transparent);
+
+                                Text {
+                                    x: 12px;
+                                    y: 0px;
+                                    height: 100%;
+                                    text: name;
+                                    font-size: 11px;
+                                    color: name == root.category ? Theme.text : Theme.text-secondary;
+                                    vertical-alignment: TextVerticalAlignment.center;
+                                }
+
+                                category-touch := TouchArea {
+                                    mouse-cursor: MouseCursor.pointer;
+                                    clicked => { root.category-changed(name); }
+                                }
+                            }
+                        }
+                    }
+                }
+
+                Rectangle { width: 1px; background: Theme.separator; }
+
+                // ── Search + grid ────────────────────────────────────
+                right := Rectangle {
+                    horizontal-stretch: 1;
+
+                    property <int> grid-cols: max(1, floor((self.width - 24px) / 74px));
+                    property <int> grid-rows: ceil(root.icons.length / self.grid-cols);
+                    property <length> grid-h: self.grid-rows * 76px + 10px;
+
+                    VerticalLayout {
+                        padding: 8px;
+                        spacing: 8px;
+
+                        search-box := Rectangle {
+                            height: 30px;
+                            border-radius: 4px;
+                            border-width: 1px;
+                            border-color: Theme.field-border;
+                            background: Theme.field-bg;
+
+                            HorizontalLayout {
+                                padding-left: 10px;
+                                padding-right: 10px;
+                                spacing: 6px;
+
+                                Glyph {
+                                    source: @image-url("../icons/search.svg");
+                                    icon-size: 12px;
+                                    tint: Theme.text-secondary;
+                                }
+
+                                search-input := Rectangle {
+                                    horizontal-stretch: 1;
+
+                                    TextInput {
+                                        width: 100%;
+                                        height: 100%;
+                                        text: root.search;
+                                        font-size: 12px;
+                                        color: Theme.text;
+                                        vertical-alignment: center;
+                                        edited => { root.search-changed(self.text); }
+                                    }
+
+                                    // Placeholder, so the field reads as a search box.
+                                    if root.search == "" : Text {
+                                        text: "Search icons…";
+                                        font-size: 12px;
+                                        color: Theme.text-muted;
+                                        vertical-alignment: center;
+                                        horizontal-alignment: TextHorizontalAlignment.left;
+                                    }
+                                }
+                            }
+                        }
+
+                        ScrollArea {
+                            vertical-stretch: 1;
+                            content-width: parent.width;
+                            content-height: right.grid-h;
+
+                            FlexboxLayout {
+                                padding: 4px;
+                                spacing: 2px;
+
+                                for icon in root.icons : IconTile {
+                                    choice: icon;
+                                    selected: icon.name == root.selected;
+                                    clicked => { root.icon-selected(icon.name); }
+                                }
+                            }
+                        }
+
+                        if root.icons.length == 0 : Text {
+                            text: "No icons match.";
+                            font-size: 11px;
+                            color: Theme.text-muted;
+                            horizontal-alignment: TextHorizontalAlignment.center;
+                        }
+                    }
+                }
+            }
+
+
+            Rectangle { height: 1px; background: Theme.separator; }
+
+            HorizontalLayout {
+                height: 44px;
+                padding-left: 16px;
+                padding-right: 16px;
+                spacing: 8px;
+                alignment: end;
+
+                ModalButton {
+                    label: "OK";
+                    primary: true;
+                    enabled: root.selected != "";
+                    clicked => { root.accepted(); }
+                }
+                ModalButton {
+                    label: "Cancel";
+                    clicked => { root.cancelled(); }
                 }
             }
         }
