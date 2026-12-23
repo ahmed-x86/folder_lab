@@ -1,18 +1,20 @@
 import { Theme } from "../theme.slint";
+
+// M3 large ribbon button: rounded-16 container, icon over a centered label.
 export component RibbonBig inherits Rectangle {
     in property <image> icon;
     in property <string> label;
 
-    width: 56px;
+    width: 60px;
     height: 60px;
-    border-radius: 3px;
-    background: touch.has-hover ? Theme.hover : transparent;
-    border-width: touch.has-hover ? 1px : 0px;
-    border-color: Theme.hover-border;
+    border-radius: Theme.shape-m;
+    background: touch.has-hover
+        ? Theme.on-surface.with-alpha(Theme.state-hover)
+        : transparent;
 
     VerticalLayout {
         alignment: center;
-        spacing: 3px;
+        spacing: 4px;
 
         HorizontalLayout {
             alignment: center;
@@ -26,7 +28,8 @@ export component RibbonBig inherits Rectangle {
 
         Text {
             text: root.label;
-            font-size: 10px;
+            font-size: 11px;
+            font-weight: 500;
             color: Theme.text;
             horizontal-alignment: center;
             overflow: elide;
