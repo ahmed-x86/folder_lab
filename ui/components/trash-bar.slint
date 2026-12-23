@@ -1,0 +1,102 @@
+import { Theme } from "../theme.slint";
+import { FileEntry } from "../types.slint";
+
+export component TrashBar inherits Rectangle {
+    callback empty-trash();
+    in property <[FileEntry]> files;
+    callback permanent-delete();
+    callback restore-selected();
+    in property <int> selected-count;
+    in property <int> selected-index;
+
+    height: 52px;
+    background: Theme.surface-container-low;
+
+    HorizontalLayout {
+        padding-left: 16px;
+        padding-right: 16px;
+        spacing: 8px;
+
+        Text {
+            text: "Trash (\{root.files.length} items)";
+            font-size: 12px;
+            font-weight: 600;
+            color: Theme.text;
+            vertical-alignment: center;
+        }
+
+        Rectangle { horizontal-stretch: 1; }
+
+        Rectangle {
+            height: 36px;
+            border-radius: 18px;
+            background: (root.selected-index >= 0 || root.selected-count > 0) && restore-touch.has-hover ? Theme.primary-container : Theme.secondary-container;
+            opacity: (root.selected-index >= 0 || root.selected-count > 0) ? 1.0 : 0.45;
+            HorizontalLayout {
+                padding-left: 10px;
+                padding-right: 10px;
+                Text {
+                    text: "Undelete";
+                    font-size: 11px;
+                    color: Theme.text;
+                    vertical-alignment: center;
+                }
+            }
+            restore-touch := TouchArea {
+                enabled: root.selected-index >= 0 || root.selected-count > 0;
+                mouse-cursor: MouseCursor.pointer;
+                clicked => { root.restore-selected(); }
+            }
+        }
+
+        Rectangle {
+            height: 36px;
+            border-radius: 18px;
+            background: (root.selected-index >= 0 || root.selected-count > 0) && del-perm-touch.has-hover ? Theme.primary-container : Theme.secondary-container;
+            opacity: (root.selected-index >= 0 || root.selected-count > 0) ? 1.0 : 0.45;
+            HorizontalLayout {
+                padding-left: 10px;
+                padding-right: 10px;
+                Text {
+                    text: "Full delete";
+                    font-size: 11px;
+                    color: Theme.text;
+                    vertical-alignment: center;
+                }
+            }
+            del-perm-touch := TouchArea {
+                enabled: root.selected-index >= 0 || root.selected-count > 0;
+                mouse-cursor: MouseCursor.pointer;
+                clicked => { root.permanent-delete(); }
+            }
+        }
+
+        Rectangle {
+            height: 36px;
+            border-radius: 18px;
+            background: root.files.length > 0 && empty-touch.has-hover ? Theme.primary-container : Theme.secondary-container;
+            opacity: root.files.length > 0 ? 1.0 : 0.45;
+            HorizontalLayout {
+                padding-left: 10px;
+                padding-right: 10px;
+                Text {
+                    text: "Empty Trash";
+                    font-size: 11px;
+                    color: Theme.text;
+                    vertical-alignment: center;
+                }
+            }
+            empty-touch := TouchArea {
+                enabled: root.files.length > 0;
+                mouse-cursor: MouseCursor.pointer;
+                clicked => { root.empty-trash(); }
+            }
+        }
+    }
+
+    Rectangle {
+        y: parent.height - 1px;
+        height: 1px;
+        background: Theme.separator;
+    }
+}
