@@ -3,6 +3,7 @@ slint::include_modules!();
 mod bookmarks;
 mod config;
 mod dbus_service;
+mod item_details;
 mod fs_ops;
 mod icon_theme;
 mod nav;
@@ -24,8 +25,8 @@ use slint::{Color, ComponentHandle, Model, ModelRc, SharedString, VecModel};
 
 use crate::config::{Config, CustomColors, ThemeChoice};
 use crate::fs_ops::{
-    collect_disks, compress_entry, compute_dir_stats, copy_entry, create_shortcut, disk_space,
-    extract_archive_here, format_count, format_size, format_system_time, get_file_details,
+    collect_disks, compress_entry, copy_entry, create_shortcut, disk_space,
+    extract_archive_here, format_size, format_system_time, get_file_details,
     get_permissions, is_archive_path, move_entry, read_directory, remove_entry,
     set_permissions_mode, sort_entries, unique_destination, PermissionsInfo,
 };
@@ -1314,36 +1315,7 @@ fn update_details_for_selection(
                 ui.set_selected_details(details);
 
                 if is_dir {
-                    let gen = folder_calc_gen.load(Ordering::SeqCst);
-                    let gen_clone = folder_calc_gen.clone();
-                    let ui_weak = ui.as_weak();
-                    let path_clone = item_path.clone();
-
-                    std::thread::spawn(move || {
-                        let stats = compute_dir_stats(&path_clone, || {
-                            gen_clone.load(Ordering::SeqCst) != gen
-                        });
-
-                        if gen_clone.load(Ordering::SeqCst) == gen {
-                            let _ = ui_weak.upgrade_in_event_loop(move |ui| {
-                                if ui.get_selected_index() == sel {
-                                    let mut cur_details = ui.get_selected_details();
-                                    if cur_details.has_selection && cur_details.is_dir {
-                                        if let Some(stats) = stats {
-                                            cur_details.size = format_size(stats.total_bytes).into();
-                                            cur_details.folders_count = format_count(stats.dir_count).into();
-                                            cur_details.files_count = format_count(stats.file_count).into();
-                                        } else {
-                                            cur_details.size = "-".into();
-                                            cur_details.folders_count = "-".into();
-                                            cur_details.files_count = "-".into();
-                                        }
-                                        ui.set_selected_details(cur_details);
-                                    }
-                                }
-                            });
-                        }
-                    });
+                    item_details::update_details(ui, folder_calc_gen, item_path, sel);
                 }
             } else {
                 ui.set_selected_details(empty_file_details());
@@ -1353,6 +1325,31 @@ fn update_details_for_selection(
             ui.set_selected_details(empty_file_details());
         }
     }
+}
+
+/// Loads the icons matching `search` from the cached category list and
+/// pushes them to the icon chooser. Loading is capped so huge themes stay
+/// responsive.
+fn refresh_icon_picker(
+    ui: &AppWindow,
+    icon_theme: &IconTheme,
+    search: &str,
+    names: &Rc<RefCell<Vec<String>>>,
+) {
+    let needle = search.to_lowercase();
+    let names = names.borrow();
+    let choices: Vec<IconChoice> = names
+        .iter()
+        .filter(|name| needle.is_empty() || name.to_lowercase().contains(&needle))
+        .take(400)
+        .filter_map(|name| {
+            icon_theme.load_icon(name, 32).map(|icon| IconChoice {
+                name: name.as_str().into(),
+                icon,
+            })
+        })
+        .collect();
+    ui.set_icon_picker_icons(ModelRc::new(VecModel::from(choices)));
 }
 
 fn resolve_special_path(kind: &str) -> PathBuf {
@@ -1502,6 +1499,7 @@ fn main() -> Result<(), slint::PlatformError> {
     let trash_items: Rc<RefCell<Vec<trash::TrashItem>>> = Rc::new(RefCell::new(Vec::new()));
     let recent_items: Rc<RefCell<Vec<recent::RecentBookmark>>> = Rc::new(RefCell::new(Vec::new()));
     let folder_calc_gen = Arc::new(AtomicU64::new(0));
+    let properties_calc_gen = Arc::new(AtomicU64::new(0));
     let thumb_gen = Arc::new(AtomicU64::new(0));
 
     // Apply the initial target to the UI
@@ -3164,22 +3162,38 @@ fn main() -> Result<(), slint::PlatformError> {
     let ui_weak = ui.as_weak();
     let prop_clone = properties_target.clone();
     let icon_theme_clone = icon_theme.clone();
+    let properties_calc_gen_clone = properties_calc_gen.clone();
     ui.on_open_properties(move || {
         let Some(ui) = ui_weak.upgrade() else { return };
+        properties_calc_gen_clone.fetch_add(1, Ordering::SeqCst);
         let sel = ui.get_selected_index();
         if ui.get_browse_state() == BrowseState::Home && sel >= 0 {
             if let Some(disk) = ui.get_disks().row_data(sel as usize) {
                 let d = get_disk_details(&disk);
+                let free = d.free_space.clone();
+                let total = d.total_space.clone();
                 *prop_clone.borrow_mut() = None;
                 ui.set_properties_data(ItemProperties {
                     name: d.name,
-                    path: d.location,
+                    path: d.location.clone(),
                     file_type: d.file_type,
-                    size: format!("{} free of {}", d.free_space, d.total_space).into(),
+                    mime_type: "".into(),
+                    is_dir: true,
+                    size: format!("{} free of {}", free, total).into(),
+                    size_on_disk: "".into(),
+                    items: "".into(),
                     date_modified: "-".into(),
+                    date_accessed: "-".into(),
+                    date_created: "-".into(),
                     owner: "-".into(),
                     group: "-".into(),
                     octal_mode: "".into(),
+                    fs_type: d.fs_type,
+                    mount_point: d.location,
+                    device: d.device,
+                    free_space: free,
+                    total_space: total,
+                    icon_name: "".into(),
                     owner_r: false,
                     owner_w: false,
                     owner_x: false,
@@ -3208,6 +3222,20 @@ fn main() -> Result<(), slint::PlatformError> {
         };
         let Some(path) = target else { return };
         let details = get_file_details(&path, &icon_theme_clone);
+        let is_dir = details.is_dir;
+        let meta = fs::metadata(&path).ok();
+        let fs_info = item_details::filesystem_info(&path);
+        let mime = xdg::mime_for_path(&path);
+        let icon_name = if is_dir {
+            xdg::folder_icon(&path).unwrap_or_default()
+        } else {
+            String::new()
+        };
+        let size_on_disk = if is_dir {
+            "-".to_string()
+        } else {
+            item_details::describe_size(item_details::on_disk_size(&path))
+        };
         let perms = get_permissions(&path).ok();
         let (owner, group, octal, or, ow, ox, gr, gw, gx, tr, tw, tx, can_chmod, mode) =
             if let Some(p) = perms {
@@ -3249,12 +3277,30 @@ fn main() -> Result<(), slint::PlatformError> {
         ui.set_properties_data(ItemProperties {
             name: details.name,
             path: path.to_string_lossy().into_owned().into(),
-            file_type: xdg::mime_description(&xdg::mime_for_path(&path)).into(),
+            file_type: details.file_type,
+            mime_type: xdg::mime_description(&mime).into(),
+            is_dir,
             size: details.size,
+            size_on_disk: size_on_disk.into(),
+            items: if is_dir { "Calculating...".into() } else { "".into() },
             date_modified: details.date_modified,
+            date_accessed: item_details::format_time(
+                meta.as_ref().and_then(|m| m.accessed().ok()),
+            )
+            .into(),
+            date_created: item_details::format_time(
+                meta.as_ref().and_then(|m| m.created().ok()),
+            )
+            .into(),
             owner: owner.into(),
             group: group.into(),
             octal_mode: octal.into(),
+            fs_type: if fs_info.fs_type.is_empty() { "-".into() } else { fs_info.fs_type.clone().into() },
+            mount_point: if fs_info.mount_point.is_empty() { "-".into() } else { fs_info.mount_point.clone().into() },
+            device: if fs_info.device.is_empty() { "-".into() } else { fs_info.device.clone().into() },
+            free_space: if fs_info.total > 0 { format_size(fs_info.free).into() } else { "".into() },
+            total_space: if fs_info.total > 0 { format_size(fs_info.total).into() } else { "".into() },
+            icon_name: icon_name.into(),
             owner_r: or,
             owner_w: ow,
             owner_x: ox,
@@ -3268,6 +3314,12 @@ fn main() -> Result<(), slint::PlatformError> {
             icon: details.icon,
         });
         ui.set_properties_visible(true);
+
+        if is_dir {
+            // Folder sizes are not known upfront: walk the tree off the UI
+            // thread and fill the dialog in once the total is ready.
+            item_details::update_properties(&ui, &properties_calc_gen_clone, path);
+        }
     });
 
     let ui_weak = ui.as_weak();
@@ -3297,6 +3349,99 @@ fn main() -> Result<(), slint::PlatformError> {
         props.octal_mode = format!("{:03o}", new_mode & 0o777).into();
         ui.set_properties_data(props);
     });
+
+    // ── Icon chooser ───────────────────────────────────────────────────────
+    // Full icon-name list of the current category; the search box filters it
+    // before the images are loaded.
+    let picker_names: Rc<RefCell<Vec<String>>> = Rc::new(RefCell::new(Vec::new()));
+
+    let ui_weak = ui.as_weak();
+    let icon_theme_clone = icon_theme.clone();
+    let picker_names_clone = picker_names.clone();
+    ui.on_icon_picker_requested(move || {
+        let Some(ui) = ui_weak.upgrade() else { return };
+        let mut categories: Vec<SharedString> = vec!["All".into()];
+        categories.extend(icon_theme_clone.contexts().into_iter().map(SharedString::from));
+        let default_category = if categories.iter().any(|c| c.as_str() == "Places") {
+            "Places"
+        } else {
+            "All"
+        };
+        ui.set_icon_picker_categories(ModelRc::new(VecModel::from(categories)));
+        ui.set_icon_picker_category(default_category.into());
+        ui.set_icon_picker_search("".into());
+        ui.set_icon_picker_selected(ui.get_properties_data().icon_name);
+        *picker_names_clone.borrow_mut() = icon_theme_clone.icon_names(default_category);
+        refresh_icon_picker(&ui, &icon_theme_clone, "", &picker_names_clone);
+        ui.set_icon_picker_visible(true);
+    });
+
+    let ui_weak = ui.as_weak();
+    let icon_theme_clone = icon_theme.clone();
+    let picker_names_clone = picker_names.clone();
+    ui.on_icon_picker_category_changed(move |category| {
+        let Some(ui) = ui_weak.upgrade() else { return };
+        ui.set_icon_picker_category(category.clone());
+        *picker_names_clone.borrow_mut() = icon_theme_clone.icon_names(&category);
+        let search = ui.get_icon_picker_search().to_string();
+        refresh_icon_picker(&ui, &icon_theme_clone, &search, &picker_names_clone);
+    });
+
+    let ui_weak = ui.as_weak();
+    let icon_theme_clone = icon_theme.clone();
+    let picker_names_clone = picker_names.clone();
+    ui.on_icon_picker_search_changed(move |text| {
+        let Some(ui) = ui_weak.upgrade() else { return };
+        ui.set_icon_picker_search(text.clone());
+        refresh_icon_picker(&ui, &icon_theme_clone, &text, &picker_names_clone);
+    });
+
+    let ui_weak = ui.as_weak();
+    ui.on_icon_picker_icon_selected(move |name| {
+        if let Some(ui) = ui_weak.upgrade() {
+            ui.set_icon_picker_selected(name);
+        }
+    });
+
+    let ui_weak = ui.as_weak();
+    let icon_theme_clone = icon_theme.clone();
+    ui.on_icon_picker_accepted(move || {
+        let Some(ui) = ui_weak.upgrade() else { return };
+        let icon_name = ui.get_icon_picker_selected().to_string();
+        if icon_name.is_empty() {
+            return;
+        }
+        let Some(icon) = icon_theme_clone.load_icon(&icon_name, 64) else { return };
+
+        let mut props = ui.get_properties_data();
+        props.icon_name = icon_name.as_str().into();
+        props.icon = icon.clone();
+        let path = PathBuf::from(props.path.as_str());
+        let is_dir = props.is_dir;
+        ui.set_properties_data(props);
+
+        // Update the row in the current listing so the new icon shows at once.
+        let files = ui.get_files();
+        if let Some(model) = files.as_any().downcast_ref::<VecModel<FileEntry>>() {
+            for i in 0..model.row_count() {
+                if let Some(mut row) = model.row_data(i) {
+                    if Path::new(row.path.as_str()) == path {
+                        row.icon = icon.clone();
+                        model.set_row_data(i, row);
+                        break;
+                    }
+                }
+            }
+        }
+
+        // Folders remember their icon in `.directory`, the XDG way.
+        if is_dir {
+            if let Err(err) = xdg::set_folder_icon(&path, Some(&icon_name)) {
+                eprintln!("folder-lab: could not save folder icon: {err}");
+            }
+        }
+    });
+
 
     let ui_weak = ui.as_weak();
     let tab_clone = tab_mgr.clone();
