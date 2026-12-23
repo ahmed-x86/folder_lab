@@ -1,0 +1,22 @@
+import { Theme } from "../theme.slint";
+
+export component NoPermissionView inherits Rectangle {
+
+
+    horizontal-stretch: 1;
+    vertical-stretch: 1;
+    min-height: 300px;
+
+    VerticalLayout {
+        alignment: center;
+        spacing: 10px;
+
+        Text {
+            text: "You do not have permission to view the contents of this folder.";
+            font-size: 14px;
+            color: Theme.text-secondary;
+            horizontal-alignment: TextHorizontalAlignment.center;
+            vertical-alignment: TextVerticalAlignment.center;
+        }
+    }
+}
