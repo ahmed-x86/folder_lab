@@ -1,6 +1,6 @@
 import { Theme } from "../theme.slint";
 import { FileEntry, ViewMode } from "../types.slint";
-import { Glyph } from "./glyph.slint";
+import { Glyph } from "glyph.slint";
 
 // صف واحد في أوضاع العرض الشبيهة بالقوائم: List (اسم فقط)، Details (كل
 // الأعمدة)، وContent (أيقونة كبيرة مع ثلاثة أسطر من المعلومات). الشكل
@@ -29,17 +29,17 @@ export component DetailsRow inherits Rectangle {
     private property <bool> press-shift: false;
 
     height: root.row-height;
-    border-radius: 3px;
+    border-radius: root.selected ? Theme.shape-l : Theme.shape-m;
+    animate border-radius { duration: 150ms; }
     opacity: root.entry.is-cut ? 0.5 : 1.0;
     background: root.selected
-        ? Theme.selected
+        ? Theme.secondary-container
         : (root.entry.is-copied
-            ? Theme.accent.with-alpha(0.08)
-            : (touch.has-hover ? Theme.card-hover : transparent));
-    border-width: 1px;
-    border-color: root.selected
-        ? Theme.accent.with-alpha(0.5)
-        : (root.entry.is-copied ? Theme.accent.with-alpha(0.45) : transparent);
+            ? Theme.primary.with-alpha(0.12)
+            : (touch.pressed
+                ? Theme.on-surface.with-alpha(Theme.state-pressed)
+                : (touch.has-hover ? Theme.on-surface.with-alpha(Theme.state-hover) : transparent)));
+    border-width: 0px;
 
     property <image> icon-source: root.entry.icon.width > 0
         ? root.entry.icon
@@ -79,18 +79,18 @@ export component DetailsRow inherits Rectangle {
             }
 
             if root.entry.is-copied : Rectangle {
-                width: 14px;
-                height: 14px;
+                width: 16px;
+                height: 16px;
                 y: (parent.height - self.height) / 2;
-                border-radius: 3px;
-                background: Theme.accent;
+                border-radius: 8px;
+                background: Theme.primary;
 
                 Glyph {
-                    x: 2px;
-                    y: 2px;
+                    x: 3px;
+                    y: 3px;
                     source: @image-url("../icons/copy.svg");
                     icon-size: 10px;
-                    tint: Theme.bg;
+                    tint: Theme.on-primary;
                 }
             }
         }
