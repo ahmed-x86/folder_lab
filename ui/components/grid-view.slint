@@ -1,0 +1,92 @@
+import { FileEntry, BrowseState, ViewMode } from "../types.slint";
+import { FileCard } from "file-card.slint";
+
+export component GridView inherits TouchArea {
+    callback activate-selected();
+    in property <BrowseState> browse-state;
+    callback clear-selection();
+    callback context-menu-requested(string, bool, length, length);
+    in property <[FileEntry]> files;
+    in property <length> h-pad;
+    in property <bool> icon-mode;
+    in property <length> icon-px;
+    callback item-clicked(int, bool, bool);
+    in property <length> item-height;
+    callback item-right-clicked(int);
+    in property <length> item-spacing;
+    in property <length> item-width;
+    callback navigate-to(string);
+    in property <int> selected-index;
+    in property <ViewMode> view-mode;
+    callback zoom-step(int);
+    callback request-focus();
+
+    clicked => {
+        root.clear-selection();
+        root.request-focus();
+    }
+    pointer-event(event) => {
+        if (event.kind == PointerEventKind.up && event.button == PointerEventButton.right) {
+            root.clear-selection();
+            root.request-focus();
+            root.context-menu-requested(
+                "",
+                false,
+                root.absolute-position.x + root.mouse-x,
+                root.absolute-position.y + root.mouse-y
+            );
+        }
+    }
+    scroll-event(event) => {
+        if (event.modifiers.control && root.icon-mode) {
+            if (event.delta-y > 0) {
+                root.zoom-step(1);
+            } else if (event.delta-y < 0) {
+                root.zoom-step(-1);
+            }
+            return accept;
+        }
+        reject
+    }
+
+    FlexboxLayout {
+        alignment: LayoutAlignment.start;
+        cross-axis-line-alignment: LayoutAlignment.start;
+        cross-axis-alignment: CrossAxisAlignment.start;
+        spacing: root.item-spacing;
+        padding-left: root.h-pad;
+        padding-right: root.h-pad;
+        padding-top: 14px;
+        padding-bottom: 14px;
+
+        for entry[i] in root.files : FileCard {
+            entry: entry;
+            selected: entry.selected || root.selected-index == i;
+            card-width: root.item-width;
+            card-height: root.item-height;
+            icon-size: root.icon-px;
+            label-beside-icon: root.view-mode == ViewMode.SmallIcons;
+            tile-mode: root.view-mode == ViewMode.Tiles;
+            zoom-enabled: root.icon-mode;
+            clicked(ctrl, shift) => {
+                root.item-clicked(i, ctrl, shift);
+                root.request-focus();
+            }
+            double-clicked => {
+                root.item-clicked(i, false, false);
+                if (root.browse-state == BrowseState.Directory && entry.is-dir) {
+                    root.navigate-to(entry.name);
+                } else {
+                    root.activate-selected();
+                }
+            }
+            right-clicked(x, y) => {
+                root.item-right-clicked(i);
+                root.context-menu-requested(entry.name, entry.is-dir, x, y);
+            }
+            zoom-requested(dir) => {
+                root.zoom-step(dir);
+            }
+        }
+    }
+}
