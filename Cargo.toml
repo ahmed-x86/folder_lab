@@ -1,8 +1,10 @@
 [package]
 name = "folder-lab"
-version = "0.1.0"
+version = "0.2.0"
 edition = "2021"
-description = "A small Windows 10 style Folder Lab window for Linux partitions"
+description = "File manager for Linux, built with Rust and Slint"
+authors = ["ahmed-x86 <ahmdansmr7@gmail.com>"]
+repository = "https://github.com/ahmed-x86/folder_lab"
 license = "GPL-3.0-only"
 
 [dependencies]
@@ -22,4 +24,13 @@ slint-build = "=1.18.1"
 opt-level = "s"
 lto = true
 strip = true
+
+# Build with: cargo build --profile dist
+[profile.dist]
+inherits = "release"
+opt-level = "z"
+lto = "fat"
+codegen-units = 1
+panic = "abort"
+strip = "symbols"
 
