@@ -1,18 +1,20 @@
 import { Theme } from "../theme.slint";
-// Disk usage bar: the fill always starts at the left edge, inside the border.
+
+// M3 linear progress indicator: 4dp rounded track, primary active indicator
+// (error when nearly full). The fill always starts at the left edge.
 export component UsageBar inherits Rectangle {
     in property <float> used; // 0..100
 
-    height: 10px;
-    background: Theme.bar-track;
-    border-width: 1px;
-    border-color: Theme.bar-border;
+    height: 4px;
+    border-radius: self.height / 2;
+    background: Theme.surface-container-highest;
 
     Rectangle {
-        x: 1px;
-        y: 1px;
-        width: (root.width - 2px) * root.used / 100;
-        height: root.height - 2px;
-        background: root.used >= 90 ? Theme.bar-full : Theme.bar-fill;
+        x: 0;
+        y: 0;
+        width: parent.width * root.used / 100;
+        height: root.height;
+        border-radius: root.height / 2;
+        background: root.used >= 90 ? Theme.error : Theme.primary;
     }
 }
