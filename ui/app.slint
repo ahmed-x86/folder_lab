@@ -1,18 +1,20 @@
 import { Theme, ThemePreference } from "theme.slint";
 import { DiskInfo, FileDetails, FileEntry, BrowseState, ViewMode, SortField, SortOrder, AppChoice, PinnedFolder, ItemProperties, IconChoice, TabItem } from "types.slint";
-import { TabsBar } from "sections/tabs-bar.slint";
+import { RenameDialog } from "components/rename-dialog.slint";
+import { ConfirmDialog } from "components/confirm-dialog.slint";
+import { PropertiesDialog } from "components/properties-dialog.slint";
+import { IconPickerDialog } from "components/icon-picker-dialog.slint";
+import { OpenWithDialog } from "components/open-with-dialog.slint";
+import { ViewMenuOverlay } from "components/view-menu-overlay.slint";
+import { ContextMenuOverlay } from "components/context-menu.slint";
 import { CommandBar } from "sections/command-bar.slint";
-import { AddressBar } from "sections/address-bar.slint";
 import { NavPane } from "sections/nav-pane.slint";
 import { ContentPane } from "sections/content-pane.slint";
-import { DetailsPane } from "sections/details-pane.slint";
-import { StatusBar } from "sections/status-bar.slint";
-import { ThinSeparator } from "components/thin-separator.slint";
+import { TabsBar } from "sections/tabs-bar.slint";
 import { SettingsPage } from "sections/settings-page.slint";
-import { ViewMenuOverlay } from "components/view-menu.slint";
-import { ContextMenuOverlay } from "components/context-menu.slint";
-import { OpenWithDialog } from "components/open-with-dialog.slint";
-import { RenameDialog, ConfirmDialog, PropertiesDialog, IconPickerDialog } from "components/dialogs.slint";
+import { AddressBar } from "sections/address-bar.slint";
+import { StatusBar } from "sections/status-bar.slint";
+import { DetailsPane } from "sections/details-pane.slint";
 import { ViewModeUtils } from "view-mode-utils.slint";
 
 export { DiskInfo, FileDetails, FileEntry, BrowseState, ViewMode, SortField, SortOrder, AppChoice, PinnedFolder, ItemProperties, IconChoice, TabItem, Theme, ThemePreference }
@@ -294,8 +296,6 @@ export component AppWindow inherits Window {
             }
         }
 
-        ThinSeparator { }
-
         AddressBar {
             current-path: root.current-path;
             browse-state: root.browse-state;
@@ -309,8 +309,6 @@ export component AppWindow inherits Window {
             navigate-home => { root.navigate-home(); }
             refresh => { root.refresh(); }
         }
-
-        ThinSeparator { }
 
         HorizontalLayout {
             vertical-stretch: 1;
@@ -328,11 +326,6 @@ export component AppWindow inherits Window {
                 navigate-recent => { root.navigate-recent(); }
                 navigate-trash => { root.navigate-trash(); }
                 unpin-folder(path) => { root.unpin-folder(path); }
-            }
-
-            Rectangle {
-                width: 1px;
-                background: Theme.separator;
             }
 
             ContentPane {
@@ -408,8 +401,6 @@ export component AppWindow inherits Window {
                 properties-clicked => { root.open-properties(); }
             }
         }
-
-        ThinSeparator { }
 
         StatusBar {
             item-count: root.browse-state == BrowseState.Home
