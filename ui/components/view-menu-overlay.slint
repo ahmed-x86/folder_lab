@@ -1,0 +1,43 @@
+import { ViewMode } from "../types.slint";
+import { ViewMenu } from "view-menu.slint";
+
+// طبقة شفافة تغطي النافذة كلها: أي نقرة خارج القائمة تغلقها، والنقرات
+// داخل القائمة تصل إلى عناصرها لأنها مرسومة فوق هذه الطبقة.
+export component ViewMenuOverlay inherits Rectangle {
+    in property <length> anchor-x: 0px;
+    in property <length> anchor-y: 0px;
+    in property <ViewMode> current-mode: ViewMode.MediumIcons;
+    in property <bool> show-details-pane: true;
+    in property <bool> show-preview-pane: false;
+    in property <bool> show-hidden: false;
+
+    callback mode-selected(ViewMode);
+    callback details-pane-toggled();
+    callback preview-pane-toggled();
+    callback hidden-toggled();
+    callback close-requested();
+
+    width: 100%;
+    height: 100%;
+    background: transparent;
+
+    TouchArea {
+        width: 100%;
+        height: 100%;
+        clicked => { root.close-requested(); }
+    }
+
+    menu := ViewMenu {
+        x: max(8px, min(root.anchor-x, root.width - self.width - 8px));
+        y: max(8px, min(root.anchor-y + 2px, root.height - self.height - 8px));
+        current-mode: root.current-mode;
+        show-details-pane: root.show-details-pane;
+        show-preview-pane: root.show-preview-pane;
+        show-hidden: root.show-hidden;
+
+        mode-selected(m) => { root.mode-selected(m); }
+        details-pane-toggled => { root.details-pane-toggled(); }
+        preview-pane-toggled => { root.preview-pane-toggled(); }
+        hidden-toggled => { root.hidden-toggled(); }
+    }
+}
