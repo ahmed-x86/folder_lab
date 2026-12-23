@@ -749,6 +749,102 @@ pub fn default_app_for(mime: &str) -> Option<DesktopApp> {
         .map(|m| m.app)
 }
 
+// ── Folder icons (`.directory`, Desktop Entry format) ─────────────────────
+
+/// Reads `Icon=` from a folder's `.directory` file.
+///
+/// `.directory` files are Desktop Entry files that describe a folder itself,
+/// which is how XDG desktops store a custom folder icon or display name.
+pub fn folder_icon(dir: &Path) -> Option<String> {
+    let text = fs::read_to_string(dir.join(".directory")).ok()?;
+    let mut in_main = false;
+    for line in text.lines() {
+        let line = line.trim();
+        if line.starts_with('[') && line.ends_with(']') {
+            in_main = line == "[Desktop Entry]";
+            continue;
+        }
+        if !in_main || line.starts_with('#') {
+            continue;
+        }
+        if let Some((key, value)) = line.split_once('=') {
+            if key.trim() == "Icon" {
+                let value = value.trim();
+                if !value.is_empty() {
+                    return Some(value.to_string());
+                }
+            }
+        }
+    }
+    None
+}
+
+/// Rewrites a `.directory` body with `Icon=` set (or removed when `icon` is
+/// `None`), preserving every other key and section.
+fn update_directory_icon(text: &str, icon: Option<&str>) -> String {
+    let mut out: Vec<String> = Vec::new();
+    let mut in_main = false;
+    let mut seen_main = false;
+    let mut wrote = false;
+
+    for line in text.lines() {
+        let trimmed = line.trim();
+        if trimmed.starts_with('[') && trimmed.ends_with(']') {
+            if in_main && !wrote {
+                if let Some(icon) = icon {
+                    out.push(format!("Icon={icon}"));
+                }
+                wrote = true;
+            }
+            in_main = trimmed == "[Desktop Entry]";
+            seen_main |= in_main;
+            out.push(line.to_string());
+            continue;
+        }
+        if in_main {
+            if let Some((key, _)) = trimmed.split_once('=') {
+                if key.trim() == "Icon" {
+                    if let Some(icon) = icon {
+                        out.push(format!("Icon={icon}"));
+                    }
+                    wrote = true;
+                    continue;
+                }
+            }
+        }
+        out.push(line.to_string());
+    }
+
+    if in_main && !wrote {
+        if let Some(icon) = icon {
+            out.push(format!("Icon={icon}"));
+        }
+    } else if !seen_main {
+        if !out.is_empty() && !out.last().is_some_and(|l| l.trim().is_empty()) {
+            out.push(String::new());
+        }
+        out.push("[Desktop Entry]".into());
+        if let Some(icon) = icon {
+            out.push(format!("Icon={icon}"));
+        }
+    }
+
+    let mut result = out.join("\n");
+    result.push('\n');
+    result
+}
+
+/// Sets (or clears) a folder's custom icon in its `.directory` file, written
+/// atomically. Other keys in the file are kept.
+pub fn set_folder_icon(dir: &Path, icon: Option<&str>) -> Result<(), String> {
+    let path = dir.join(".directory");
+    let text = fs::read_to_string(&path).unwrap_or_default();
+    let updated = update_directory_icon(&text, icon);
+    let tmp = path.with_extension("directory.tmp");
+    fs::write(&tmp, updated).map_err(|err| format!("could not write {}: {err}", tmp.display()))?;
+    fs::rename(&tmp, &path).map_err(|err| format!("could not replace {}: {err}", path.display()))
+}
+
 // ── Launching ─────────────────────────────────────────────────────────────
 
 fn split_exec(exec: &str) -> Vec<String> {
@@ -1103,6 +1199,39 @@ mod tests {
     fn fallback_mime_should_cover_common_extensions() {
         assert_eq!(fallback_mime("jpg"), "image/jpeg");
         assert_eq!(fallback_mime("unknown-ext"), "application/octet-stream");
+    }
+
+    #[test]
+    fn directory_icon_round_trip_keeps_other_keys() {
+        let dir = std::env::temp_dir().join(format!(
+            "folder_lab_directory_test_{}_{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|d| d.as_nanos())
+                .unwrap_or(0)
+        ));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+
+        assert_eq!(folder_icon(&dir), None);
+        set_folder_icon(&dir, Some("folder-pink")).unwrap();
+        assert_eq!(folder_icon(&dir), Some("folder-pink".to_string()));
+
+        fs::write(dir.join(".directory"), "[Desktop Entry]\nName=Keep me\nIcon=old\n").unwrap();
+        set_folder_icon(&dir, Some("new-icon")).unwrap();
+        let text = fs::read_to_string(dir.join(".directory")).unwrap();
+        assert!(text.contains("Name=Keep me"));
+        assert!(text.contains("Icon=new-icon"));
+        assert!(!text.contains("Icon=old"));
+
+        set_folder_icon(&dir, None).unwrap();
+        assert_eq!(folder_icon(&dir), None);
+        assert!(fs::read_to_string(dir.join(".directory"))
+            .unwrap()
+            .contains("Name=Keep me"));
+
+        let _ = fs::remove_dir_all(&dir);
     }
 
     #[test]
