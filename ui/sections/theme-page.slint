@@ -1,0 +1,86 @@
+import { ThemePreference, Theme } from "../theme.slint";
+import { Chip } from "../components/chip.slint";
+import { Swatch } from "../components/swatch.slint";
+import { Preview } from "../components/preview.slint";
+import { ColourTile } from "../components/colour-tile.slint";
+
+export component ThemePage inherits Rectangle {
+    callback theme-selected(ThemePreference);
+    callback custom-colors-changed();
+    property <int> filter: 0;
+    property <bool> editing: false;
+
+    HorizontalLayout {
+        padding: 24px;
+        spacing: 24px;
+
+        VerticalLayout {
+            width: min(600px, root.width * 0.4);
+            alignment: start;
+            spacing: 14px;
+            Preview { }
+            Text { text: Theme.preset-label(Theme.preference); font-size: 22px; font-weight: 700; color: Theme.text; }
+            HorizontalLayout {
+                alignment: start;
+                spacing: 8px;
+                for c in [Theme.bg, Theme.sidebar-bg, Theme.field-bg, Theme.accent, Theme.text] : Rectangle {
+                    width: 30px;
+                    height: 30px;
+                    border-radius: 15px;
+                    border-width: 1px;
+                    border-color: Theme.outline;
+                    background: c;
+                }
+            }
+        }
+
+        Rectangle {
+            horizontal-stretch: 1;
+            border-radius: Theme.shape-xl;
+            background: Theme.surface-container-low;
+
+            VerticalLayout {
+                padding: 20px;
+                spacing: 16px;
+
+                HorizontalLayout {
+                    alignment: start;
+                    spacing: 8px;
+                    Chip { text: "All"; active: !root.editing && root.filter == 0; clicked => { root.editing = false; root.filter = 0; } }
+                    Chip { text: "Dark"; active: !root.editing && root.filter == 1; clicked => { root.editing = false; root.filter = 1; } }
+                    Chip { text: "Light"; active: !root.editing && root.filter == 2; clicked => { root.editing = false; root.filter = 2; } }
+                    Chip { text: "Custom colours"; active: root.editing; clicked => { root.editing = true; } }
+                }
+
+                if !root.editing : Flickable {
+                    FlexboxLayout {
+                        spacing: 8px;
+                        alignment: start;
+                        cross-axis-line-alignment: start;
+                        for item in root.filter == 0 ? Theme.presets : root.filter == 1 ? Theme.dark-presets : Theme.light-presets : Swatch {
+                            preset: item;
+                            chosen(value) => { root.theme-selected(value); }
+                        }
+                    }
+                }
+
+                if root.editing : Flickable {
+                    FlexboxLayout {
+                        spacing: 12px;
+                        alignment: start;
+                        cross-axis-line-alignment: start;
+                        ColourTile { label: "Background"; hex: Theme.custom-bg-hex; swatch: Theme.custom-bg; changed(t) => { Theme.custom-bg-hex = t; root.custom-colors-changed(); } }
+                        ColourTile { label: "Sidebar / tabs"; hex: Theme.custom-sidebar-hex; swatch: Theme.custom-sidebar; changed(t) => { Theme.custom-sidebar-hex = t; root.custom-colors-changed(); } }
+                        ColourTile { label: "Ribbon"; hex: Theme.custom-ribbon-hex; swatch: Theme.custom-ribbon; changed(t) => { Theme.custom-ribbon-hex = t; root.custom-colors-changed(); } }
+                        ColourTile { label: "Cards and fields"; hex: Theme.custom-field-hex; swatch: Theme.custom-field; changed(t) => { Theme.custom-field-hex = t; root.custom-colors-changed(); } }
+                        ColourTile { label: "Accent"; hex: Theme.custom-accent-hex; swatch: Theme.custom-accent; changed(t) => { Theme.custom-accent-hex = t; root.custom-colors-changed(); } }
+                        ColourTile { label: "Text"; hex: Theme.custom-text-hex; swatch: Theme.custom-text; changed(t) => { Theme.custom-text-hex = t; root.custom-colors-changed(); } }
+                        ColourTile { label: "Secondary text"; hex: Theme.custom-text-secondary-hex; swatch: Theme.custom-text-secondary; changed(t) => { Theme.custom-text-secondary-hex = t; root.custom-colors-changed(); } }
+                        ColourTile { label: "Borders"; hex: Theme.custom-border-hex; swatch: Theme.custom-border; changed(t) => { Theme.custom-border-hex = t; root.custom-colors-changed(); } }
+                        ColourTile { label: "Icon tint"; hex: Theme.custom-icon-tint-hex; swatch: Theme.custom-icon-tint; changed(t) => { Theme.custom-icon-tint-hex = t; root.custom-colors-changed(); } }
+                    }
+                }
+            }
+        }
+    }
+}
