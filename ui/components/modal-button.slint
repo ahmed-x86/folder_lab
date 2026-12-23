@@ -1,0 +1,46 @@
+import { Theme } from "../theme.slint";
+
+export component ModalButton inherits Rectangle {
+    in property <string> label;
+    in property <bool> primary: false;
+    in property <bool> danger: false;
+    in property <bool> enabled: true;
+    callback clicked();
+
+    height: 40px;
+    min-width: 88px;
+    border-radius: self.height / 2;
+    background: !root.enabled
+        ? Theme.on-surface.with-alpha(0.12)
+        : (root.danger
+            ? (touch.has-hover ? Theme.error.mix(Theme.on-error, 0.92) : Theme.error)
+            : (root.primary
+                ? (touch.has-hover ? Theme.primary.mix(Theme.on-primary, 0.92) : Theme.primary)
+                : (touch.has-hover ? Theme.primary.with-alpha(Theme.state-hover) : transparent)));
+
+    HorizontalLayout {
+        alignment: center;
+        padding-left: 14px;
+        padding-right: 14px;
+
+        Text {
+            text: root.label;
+            font-size: 12px;
+            font-weight: 500;
+            color: !root.enabled
+                ? Theme.on-surface.with-alpha(0.38)
+                : ((root.primary || root.danger) ? Theme.on-primary : Theme.primary);
+            horizontal-alignment: TextHorizontalAlignment.center;
+            vertical-alignment: TextVerticalAlignment.center;
+        }
+    }
+
+    touch := TouchArea {
+        mouse-cursor: root.enabled ? MouseCursor.pointer : MouseCursor.default;
+        clicked => {
+            if (root.enabled) {
+                root.clicked();
+            }
+        }
+    }
+}
