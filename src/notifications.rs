@@ -90,7 +90,7 @@ impl Notifier {
                 let action_strings = format_notify_actions(&req.actions);
                 let action_refs: Vec<&str> = action_strings.iter().map(String::as_str).collect();
                 let mut hints: HashMap<&str, Value<'_>> = HashMap::new();
-                hints.insert("desktop-entry", Value::from("io.github.ahmed-x86.folder_lab"));
+                hints.insert("desktop-entry", Value::from("io.github.ahmed_x86.folder_lab"));
 
                 let res = conn.call_method(
                     Some("org.freedesktop.Notifications"),
