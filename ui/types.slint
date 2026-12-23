@@ -68,11 +68,23 @@ export struct ItemProperties {
     name: string,
     path: string,
     file-type: string,
+    mime-type: string,
+    is-dir: bool,
     size: string,
+    size-on-disk: string,
+    items: string,
     date-modified: string,
+    date-accessed: string,
+    date-created: string,
     owner: string,
     group: string,
     octal-mode: string,
+    fs-type: string,
+    mount-point: string,
+    device: string,
+    free-space: string,
+    total-space: string,
+    icon-name: string,
     owner-r: bool,
     owner-w: bool,
     owner-x: bool,
@@ -83,6 +95,12 @@ export struct ItemProperties {
     other-w: bool,
     other-x: bool,
     can-chmod: bool,
+    icon: image,
+}
+
+// One icon in the icon chooser, loaded from the XDG icon theme.
+export struct IconChoice {
+    name: string,
     icon: image,
 }
 
