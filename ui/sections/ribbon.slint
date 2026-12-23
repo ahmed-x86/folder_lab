@@ -1,10 +1,10 @@
 import { Theme } from "../theme.slint";
-import { RibbonBig } from "../components/ribbon-big.slint";
 import { RibbonSmall } from "../components/ribbon-small.slint";
+import { RibbonBig } from "../components/ribbon-big.slint";
 
 export component Ribbon inherits Rectangle {
-    height: 84px;
-    background: Theme.ribbon-bg;
+    height: 96px;
+    background: Theme.surface-container-low;
 
     HorizontalLayout {
         padding-left: 6px;
@@ -46,8 +46,8 @@ export component Ribbon inherits Rectangle {
 
             Text {
                 text: "Clipboard";
-                font-size: 9px;
-                color: Theme.text-muted;
+                font-size: 10px;
+                color: Theme.text-secondary;
                 horizontal-alignment: center;
             }
         }
@@ -58,7 +58,7 @@ export component Ribbon inherits Rectangle {
 
         Rectangle {
             width: 1px;
-            background: Theme.separator;
+            background: Theme.outline-variant;
         }
 
         Rectangle {
@@ -118,8 +118,8 @@ export component Ribbon inherits Rectangle {
 
             Text {
                 text: "Organize";
-                font-size: 9px;
-                color: Theme.text-muted;
+                font-size: 10px;
+                color: Theme.text-secondary;
                 horizontal-alignment: center;
             }
         }
@@ -130,7 +130,7 @@ export component Ribbon inherits Rectangle {
 
         Rectangle {
             width: 1px;
-            background: Theme.separator;
+            background: Theme.outline-variant;
         }
 
         Rectangle {
@@ -168,8 +168,8 @@ export component Ribbon inherits Rectangle {
 
             Text {
                 text: "Select";
-                font-size: 9px;
-                color: Theme.text-muted;
+                font-size: 10px;
+                color: Theme.text-secondary;
                 horizontal-alignment: center;
             }
         }
