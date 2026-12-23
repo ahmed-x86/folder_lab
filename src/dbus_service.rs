@@ -13,7 +13,7 @@ use zbus::zvariant::OwnedValue;
 
 use crate::xdg;
 
-pub const APP_BUS_NAME: &str = "io.github.ahmed-x86.folder_lab";
+pub const APP_BUS_NAME: &str = "io.github.ahmed_x86.folder_lab";
 // D-Bus object paths do not allow '-', so '-' in the reverse-DNS ID maps to '_'.
 pub const APP_OBJ_PATH: &str = "/io/github/ahmed_x86/folder_lab";
 pub const FM1_BUS_NAME: &str = "org.freedesktop.FileManager1";
