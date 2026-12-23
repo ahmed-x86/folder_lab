@@ -1,7 +1,7 @@
 import { Theme } from "../theme.slint";
+import { FileDetails } from "../types.slint";
 import { Glyph } from "../components/glyph.slint";
 import { UsageBar } from "../components/usage-bar.slint";
-import { FileDetails } from "../types.slint";
 
 export component DetailsPane inherits Rectangle {
     in property <FileDetails> details;
@@ -10,7 +10,7 @@ export component DetailsPane inherits Rectangle {
     callback properties-clicked();
 
     width: 260px;
-    background: Theme.sidebar-bg;
+    background: Theme.surface-container-low;
 
     // Left separator
     Rectangle {
@@ -18,7 +18,7 @@ export component DetailsPane inherits Rectangle {
         y: 0;
         width: 1px;
         height: parent.height;
-        background: Theme.separator;
+        background: Theme.outline-variant;
     }
 
     VerticalLayout {
@@ -71,15 +71,13 @@ export component DetailsPane inherits Rectangle {
 
         Rectangle {
             height: 1px;
-            background: Theme.separator;
+            background: Theme.outline-variant;
         }
 
         // If no selection: info placeholder matching Image 1
         if !root.details.has-selection : Rectangle {
-            border-radius: 6px;
-            background: Theme.field-bg;
-            border-width: 1px;
-            border-color: Theme.field-border;
+            border-radius: Theme.shape-m;
+            background: Theme.surface-container;
 
             HorizontalLayout {
                 padding: 12px;
@@ -171,11 +169,11 @@ export component DetailsPane inherits Rectangle {
 
             // Properties Button
             Rectangle {
-                height: 28px;
-                border-radius: 4px;
-                border-width: 1px;
-                border-color: Theme.field-border;
-                background: disk-prop-touch.has-hover ? Theme.hover : Theme.field-bg;
+                height: 36px;
+                border-radius: 18px;
+                background: disk-prop-touch.has-hover
+                    ? Theme.primary-container
+                    : Theme.secondary-container;
 
                 HorizontalLayout {
                     padding-left: 10px;
@@ -190,8 +188,9 @@ export component DetailsPane inherits Rectangle {
 
                     Text {
                         text: "Properties";
-                        font-size: 11px;
-                        color: Theme.text;
+                        font-size: 12px;
+                        font-weight: 500;
+                        color: Theme.primary;
                         vertical-alignment: center;
                     }
                 }
@@ -260,11 +259,11 @@ export component DetailsPane inherits Rectangle {
 
             // Properties Button (like in Image 2)
             Rectangle {
-                height: 28px;
-                border-radius: 4px;
-                border-width: 1px;
-                border-color: Theme.field-border;
-                background: prop-touch.has-hover ? Theme.hover : Theme.field-bg;
+                height: 36px;
+                border-radius: 18px;
+                background: prop-touch.has-hover
+                    ? Theme.primary-container
+                    : Theme.secondary-container;
 
                 HorizontalLayout {
                     padding-left: 10px;
@@ -279,8 +278,9 @@ export component DetailsPane inherits Rectangle {
 
                     Text {
                         text: "Properties";
-                        font-size: 11px;
-                        color: Theme.text;
+                        font-size: 12px;
+                        font-weight: 500;
+                        color: Theme.primary;
                         vertical-alignment: center;
                     }
                 }
