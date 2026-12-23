@@ -1,149 +1,10 @@
 import { Theme } from "../theme.slint";
 import { AppChoice } from "../types.slint";
-import { Glyph } from "./glyph.slint";
-import { ScrollArea } from "./scroll-area.slint";
-// Small square checkbox row used for "Set as default".
-component CheckRow inherits Rectangle {
-    in property <string> label;
-    in property <bool> checked: false;
-    callback clicked();
-
-    height: 26px;
-
-    HorizontalLayout {
-        spacing: 8px;
-
-        Rectangle {
-            width: 14px;
-            height: 14px;
-            border-radius: 3px;
-            border-width: 1px;
-            border-color: root.checked ? Theme.accent : Theme.field-border;
-            background: root.checked ? Theme.accent : transparent;
-
-            if root.checked : Text {
-                text: "✓";
-                width: 14px;
-                height: 14px;
-                font-size: 11px;
-                color: Theme.bg;
-                horizontal-alignment: TextHorizontalAlignment.center;
-                vertical-alignment: TextVerticalAlignment.center;
-            }
-        }
-
-        Text {
-            text: root.label;
-            font-size: 12px;
-            color: Theme.text;
-            vertical-alignment: center;
-            overflow: TextOverflow.elide;
-            horizontal-stretch: 1;
-        }
-    }
-
-    touch := TouchArea {
-        mouse-cursor: MouseCursor.pointer;
-        clicked => { root.clicked(); }
-    }
-}
-
-component DialogButton inherits Rectangle {
-    in property <string> label;
-    in property <bool> primary: false;
-    in property <bool> enabled: true;
-    callback clicked();
-
-    height: 28px;
-    min-width: 84px;
-    border-radius: 4px;
-    border-width: 1px;
-    border-color: Theme.field-border;
-    background: !root.enabled
-        ? Theme.field-bg
-        : (root.primary
-            ? Theme.accent
-            : (touch.has-hover ? Theme.hover : Theme.field-bg));
-
-    HorizontalLayout {
-        alignment: center;
-        padding-left: 12px;
-        padding-right: 12px;
-
-        Text {
-            text: root.label;
-            font-size: 12px;
-            color: !root.enabled
-                ? Theme.text-muted
-                : (root.primary ? Theme.bg : Theme.text);
-            horizontal-alignment: TextHorizontalAlignment.center;
-            vertical-alignment: TextVerticalAlignment.center;
-        }
-    }
-
-    touch := TouchArea {
-        mouse-cursor: root.enabled ? MouseCursor.pointer : MouseCursor.default;
-        clicked => {
-            if (root.enabled) {
-                root.clicked();
-            }
-        }
-    }
-}
-
-component AppTile inherits Rectangle {
-    in property <AppChoice> app;
-    in property <bool> selected: false;
-    callback clicked();
-
-    width: 100px;
-    height: 96px;
-    border-radius: 6px;
-    border-width: 1px;
-    border-color: root.selected ? Theme.accent.with-alpha(0.6) : transparent;
-    background: root.selected
-        ? Theme.selected
-        : (touch.has-hover ? Theme.hover : transparent);
-
-    VerticalLayout {
-        alignment: start;
-        padding: 6px;
-        spacing: 4px;
-
-        HorizontalLayout {
-            alignment: center;
-            Image {
-                source: root.app.icon;
-                width: 40px;
-                height: 40px;
-                image-fit: ImageFit.contain;
-            }
-        }
-
-        Text {
-            text: root.app.name;
-            font-size: 11px;
-            color: Theme.text;
-            horizontal-alignment: TextHorizontalAlignment.center;
-            vertical-alignment: TextVerticalAlignment.top;
-            wrap: word-wrap;
-            max-lines: 2;
-            overflow: TextOverflow.elide;
-        }
-
-        if root.app.is-default : Text {
-            text: "Default";
-            font-size: 9px;
-            color: Theme.accent;
-            horizontal-alignment: TextHorizontalAlignment.center;
-        }
-    }
-
-    touch := TouchArea {
-        mouse-cursor: MouseCursor.pointer;
-        clicked => { root.clicked(); }
-    }
-}
+import { ScrollArea } from "scroll-area.slint";
+import { Glyph } from "glyph.slint";
+import { CheckRow } from "check-row.slint";
+import { DialogButton } from "dialog-button.slint";
+import { AppTile } from "app-tile.slint";
 
 // Application chooser modelled after the classic "Choose Application" dialog:
 // file header, set-as-default checkbox, filter toolbar and an icon grid.
@@ -179,10 +40,8 @@ export component OpenWithDialog inherits Rectangle {
         height: min(540px, root.height - 40px);
         x: (root.width - self.width) / 2;
         y: (root.height - self.height) / 2;
-        border-radius: 8px;
-        border-width: 1px;
-        border-color: Theme.field-border;
-        background: Theme.bg;
+        border-radius: Theme.shape-xl;
+        background: Theme.surface-container-high;
         drop-shadow-blur: 24px;
         drop-shadow-color: #00000088;
         drop-shadow-offset-y: 6px;
@@ -216,10 +75,12 @@ export component OpenWithDialog inherits Rectangle {
                 }
 
                 close := Rectangle {
-                    width: 26px;
-                    height: 26px;
-                    border-radius: 4px;
-                    background: close-touch.has-hover ? Theme.hover : transparent;
+                    width: 32px;
+                    height: 32px;
+                    border-radius: 16px;
+                    background: close-touch.has-hover
+                        ? Theme.on-surface.with-alpha(Theme.state-hover)
+                        : transparent;
 
                     Text {
                         text: "×";
@@ -284,12 +145,10 @@ export component OpenWithDialog inherits Rectangle {
                 spacing: 8px;
 
                 Rectangle {
-                    height: 28px;
+                    height: 36px;
                     horizontal-stretch: 1;
-                    border-radius: 4px;
-                    border-width: 1px;
-                    border-color: Theme.field-border;
-                    background: Theme.field-bg;
+                    border-radius: 18px;
+                    background: Theme.surface-container-high;
 
                     HorizontalLayout {
                         padding-left: 8px;
@@ -332,12 +191,10 @@ export component OpenWithDialog inherits Rectangle {
                 spacing: 6px;
 
                 search-box := Rectangle {
-                    height: 28px;
+                    height: 36px;
                     horizontal-stretch: 1;
-                    border-radius: 4px;
-                    border-width: 1px;
-                    border-color: Theme.field-border;
-                    background: Theme.field-bg;
+                    border-radius: 18px;
+                    background: Theme.surface-container-high;
 
                     HorizontalLayout {
                         padding-left: 8px;
