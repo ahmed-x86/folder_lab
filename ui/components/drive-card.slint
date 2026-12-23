@@ -1,8 +1,8 @@
 import { Theme } from "../theme.slint";
-import { Glyph } from "glyph.slint";
-import { UsageBar } from "usage-bar.slint";
 import { DiskInfo } from "../types.slint";
+import { UsageBar } from "usage-bar.slint";
 
+// M3 filled card: 12dp corner radius, tone-based container fill, no border.
 export component DriveCard inherits Rectangle {
     in property <DiskInfo> disk;
     in property <bool> selected: false;
@@ -10,33 +10,42 @@ export component DriveCard inherits Rectangle {
     callback double-clicked();
 
     width: 250px;
-    height: 80px;
-    border-radius: 3px;
-    background: root.selected ? Theme.selected : (touch.has-hover ? Theme.card-hover : transparent);
-    border-width: 1px;
-    border-color: root.selected ? Theme.accent.with-alpha(0.6) : (touch.has-hover ? Theme.hover-border : transparent);
+    height: 84px;
+    border-radius: Theme.shape-m;
+    background: root.selected
+        ? Theme.secondary-container
+        : (touch.has-hover ? Theme.surface-container-high : Theme.surface-container-low);
 
     HorizontalLayout {
-        padding: 8px;
-        spacing: 10px;
+        padding: 12px;
+        spacing: 12px;
 
-        Image {
-            source: root.disk.icon.width > 0
-                ? root.disk.icon
-                : @image-url("../icons/drive.svg");
+        Rectangle {
             width: 48px;
             height: 48px;
-            image-fit: ImageFit.contain;
+            border-radius: Theme.shape-m;
+            background: Theme.surface-container-highest;
+
+            Image {
+                x: 4px;
+                y: 4px;
+                source: root.disk.icon.width > 0
+                    ? root.disk.icon
+                    : @image-url("../icons/drive.svg");
+                width: 40px;
+                height: 40px;
+                image-fit: ImageFit.contain;
+            }
         }
 
         VerticalLayout {
             alignment: center;
-            spacing: 5px;
+            spacing: 6px;
             horizontal-stretch: 1;
 
             Text {
                 text: root.disk.title;
-                font-size: 12px;
+                font-size: 13px;
                 font-weight: 600;
                 color: Theme.text;
                 overflow: elide;
