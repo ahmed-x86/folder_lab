@@ -1,0 +1,30 @@
+# Maintainer: ahmed-x86 <ahmdansmr7@gmail.com>
+# Build from source (for the AUR). The prebuilt pacman package published on the
+# GitHub release is made by .github/workflows/release.yml instead.
+pkgname=folder-lab
+pkgver=0.2.0
+pkgrel=1
+pkgdesc='File manager for Linux, built with Rust and Slint'
+arch=('x86_64' 'aarch64')
+url='https://github.com/ahmed-x86/folder_lab'
+license=('GPL-3.0-only')
+depends=('gcc-libs' 'glibc' 'fontconfig' 'freetype2' 'expat' 'libpng' 'zlib' 'bzip2' 'brotli' 'hicolor-icon-theme' 'shared-mime-info')
+makedepends=('cargo' 'pkgconf' 'libxkbcommon' 'wayland' 'libx11' 'libxcb' 'mesa')
+_reponame=folder_lab
+source=("$pkgname-$pkgver.tar.gz::$url/archive/refs/tags/v$pkgver.tar.gz")
+sha256sums=('SKIP')
+
+prepare() {
+  cd "$srcdir/$_reponame-$pkgver"
+  cargo fetch --locked --target "$(rustc -vV | sed -n 's/host: //p')"
+}
+
+build() {
+  cd "$srcdir/$_reponame-$pkgver"
+  cargo build --profile dist --frozen
+}
+
+package() {
+  cd "$srcdir/$_reponame-$pkgver"
+  make install DESTDIR="$pkgdir" PREFIX=/usr BIN=target/dist/folder-lab
+}
