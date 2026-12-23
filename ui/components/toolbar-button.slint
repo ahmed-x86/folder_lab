@@ -1,0 +1,54 @@
+import { Theme } from "../theme.slint";
+import { Glyph } from "glyph.slint";
+
+export component ToolbarButton inherits Rectangle {
+    in property <image> icon;
+    in property <string> label: "";
+    in property <bool> enabled: true;
+    in property <bool> active: false;
+    in property <bool> has-dropdown: false;
+    callback clicked();
+
+    height: 36px;
+    border-radius: self.height / 2;
+    background: root.active
+        ? Theme.secondary-container
+        : (touch.has-hover && root.enabled
+            ? Theme.on-surface.with-alpha(Theme.state-hover)
+            : transparent);
+    opacity: root.enabled ? 1.0 : 0.38;
+
+    HorizontalLayout {
+        padding-left: root.label != "" ? 14px : 9px;
+        padding-right: root.label != "" ? 14px : 9px;
+        spacing: 8px;
+        alignment: center;
+
+        Glyph {
+            source: root.icon;
+            icon-size: 18px;
+            tint: root.active ? Theme.primary : Theme.mono-tint;
+        }
+
+        if root.label != "" : Text {
+            text: root.label;
+            font-size: 12px;
+            font-weight: 500;
+            color: root.active ? Theme.primary : Theme.text;
+            vertical-alignment: center;
+        }
+
+        if root.has-dropdown : Glyph {
+            source: @image-url("../icons/chevron-down.svg");
+            icon-size: 8px;
+            tint: Theme.mono-tint;
+            faded: 0.6;
+        }
+    }
+
+    touch := TouchArea {
+        enabled: root.enabled;
+        mouse-cursor: MouseCursor.pointer;
+        clicked => { root.clicked(); }
+    }
+}
