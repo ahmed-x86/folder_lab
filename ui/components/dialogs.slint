@@ -10,18 +10,16 @@ component ModalButton inherits Rectangle {
     in property <bool> enabled: true;
     callback clicked();
 
-    height: 28px;
-    min-width: 84px;
-    border-radius: 4px;
-    border-width: 1px;
-    border-color: root.danger ? #c42b1c : Theme.field-border;
+    height: 40px;
+    min-width: 88px;
+    border-radius: self.height / 2;
     background: !root.enabled
-        ? Theme.field-bg
+        ? Theme.on-surface.with-alpha(0.12)
         : (root.danger
-            ? (touch.has-hover ? #a82215 : #c42b1c)
+            ? (touch.has-hover ? Theme.error.mix(Theme.on-error, 0.92) : Theme.error)
             : (root.primary
-                ? Theme.accent
-                : (touch.has-hover ? Theme.hover : Theme.field-bg)));
+                ? (touch.has-hover ? Theme.primary.mix(Theme.on-primary, 0.92) : Theme.primary)
+                : (touch.has-hover ? Theme.primary.with-alpha(Theme.state-hover) : transparent)));
 
     HorizontalLayout {
         alignment: center;
@@ -31,9 +29,10 @@ component ModalButton inherits Rectangle {
         Text {
             text: root.label;
             font-size: 12px;
+            font-weight: 500;
             color: !root.enabled
-                ? Theme.text-muted
-                : ((root.primary || root.danger) ? #ffffff : Theme.text);
+                ? Theme.on-surface.with-alpha(0.38)
+                : ((root.primary || root.danger) ? Theme.on-primary : Theme.primary);
             horizontal-alignment: TextHorizontalAlignment.center;
             vertical-alignment: TextVerticalAlignment.center;
         }
@@ -57,25 +56,25 @@ component PermCheck inherits Rectangle {
     width: 22px;
     height: 22px;
     border-radius: 4px;
-    background: touch.has-hover && root.enabled ? Theme.hover : transparent;
+    background: touch.has-hover && root.enabled ? Theme.on-surface.with-alpha(Theme.state-hover) : transparent;
 
     Rectangle {
-        x: 4px;
-        y: 4px;
-        width: 14px;
-        height: 14px;
-        border-radius: 3px;
-        border-width: 1px;
-        border-color: root.checked ? Theme.accent : Theme.field-border;
-        background: root.checked ? Theme.accent : transparent;
+        x: 2px;
+        y: 2px;
+        width: 18px;
+        height: 18px;
+        border-radius: 2px;
+        border-width: root.checked ? 0px : 2px;
+        border-color: Theme.text-muted;
+        background: root.checked ? Theme.primary : transparent;
         opacity: root.enabled ? 1.0 : 0.45;
 
         if root.checked : Text {
             text: "✓";
-            width: 14px;
-            height: 14px;
-            font-size: 10px;
-            color: Theme.bg;
+            width: 18px;
+            height: 18px;
+            font-size: 12px;
+            color: Theme.on-primary;
             horizontal-alignment: TextHorizontalAlignment.center;
             vertical-alignment: TextVerticalAlignment.center;
         }
@@ -113,10 +112,8 @@ export component RenameDialog inherits Rectangle {
         height: layout.preferred-height;
         x: (root.width - self.width) / 2;
         y: (root.height - self.height) / 2;
-        border-radius: 8px;
-        border-width: 1px;
-        border-color: Theme.field-border;
-        background: Theme.bg;
+        border-radius: Theme.shape-xl;
+        background: Theme.surface-container-high;
         drop-shadow-blur: 24px;
         drop-shadow-color: #00000088;
         drop-shadow-offset-y: 6px;
@@ -142,7 +139,7 @@ export component RenameDialog inherits Rectangle {
                 border-radius: 4px;
                 border-width: 1px;
                 border-color: Theme.accent;
-                background: Theme.field-bg;
+                background: Theme.surface-container-high;
 
                 HorizontalLayout {
                     padding-left: 8px;
@@ -223,10 +220,8 @@ export component ConfirmDialog inherits Rectangle {
         height: layout.preferred-height;
         x: (root.width - self.width) / 2;
         y: (root.height - self.height) / 2;
-        border-radius: 8px;
-        border-width: 1px;
-        border-color: Theme.field-border;
-        background: Theme.bg;
+        border-radius: Theme.shape-xl;
+        background: Theme.surface-container-high;
         drop-shadow-blur: 24px;
         drop-shadow-color: #00000088;
         drop-shadow-offset-y: 6px;
@@ -280,9 +275,11 @@ component PropTab inherits Rectangle {
     in property <bool> active: false;
     callback clicked();
 
-    height: 30px;
+    height: 40px;
     min-width: 96px;
-    background: root.active ? Theme.bg : transparent;
+    background: touch.has-hover
+        ? Theme.on-surface.with-alpha(Theme.state-hover)
+        : transparent;
 
     HorizontalLayout {
         alignment: center;
@@ -292,15 +289,19 @@ component PropTab inherits Rectangle {
         Text {
             text: root.label;
             font-size: 12px;
-            color: root.active ? Theme.text : Theme.text-secondary;
+            font-weight: root.active ? 700 : 500;
+            color: root.active ? Theme.primary : Theme.text-secondary;
             vertical-alignment: center;
         }
     }
 
     if root.active : Rectangle {
-        height: 2px;
+        height: 3px;
+        x: 12px;
+        width: parent.width - 24px;
+        border-radius: 1.5px;
         y: parent.height - self.height;
-        background: Theme.accent;
+        background: Theme.primary;
     }
 
     touch := TouchArea {
@@ -317,13 +318,13 @@ component PropRow inherits HorizontalLayout {
 
     Text {
         text: root.label;
-        font-size: 11px;
+        font-size: 12px;
         color: Theme.text-secondary;
         width: 110px;
     }
     Text {
         text: root.value;
-        font-size: 11px;
+        font-size: 12px;
         color: Theme.text;
         overflow: TextOverflow.elide;
         horizontal-stretch: 1;
@@ -354,10 +355,8 @@ export component PropertiesDialog inherits Rectangle {
         height: layout.preferred-height;
         x: (root.width - self.width) / 2;
         y: (root.height - self.height) / 2;
-        border-radius: 8px;
-        border-width: 1px;
-        border-color: Theme.field-border;
-        background: Theme.bg;
+        border-radius: Theme.shape-xl;
+        background: Theme.surface-container-high;
         drop-shadow-blur: 24px;
         drop-shadow-color: #00000088;
         drop-shadow-offset-y: 6px;
@@ -379,7 +378,7 @@ export component PropertiesDialog inherits Rectangle {
                     width: 52px;
                     height: 52px;
                     border-radius: 6px;
-                    background: icon-touch.has-hover ? Theme.hover : transparent;
+                    background: icon-touch.has-hover ? Theme.on-surface.with-alpha(Theme.state-hover) : transparent;
 
                     Image {
                         x: 6px;
@@ -555,12 +554,10 @@ component IconTile inherits Rectangle {
 
     width: 72px;
     height: 74px;
-    border-radius: 6px;
-    border-width: 1px;
-    border-color: root.selected ? Theme.accent.with-alpha(0.6) : transparent;
+    border-radius: Theme.shape-m;
     background: root.selected
-        ? Theme.selected
-        : (touch.has-hover ? Theme.hover : transparent);
+        ? Theme.secondary-container
+        : (touch.has-hover ? Theme.on-surface.with-alpha(Theme.state-hover) : transparent);
 
     VerticalLayout {
         padding: 4px;
@@ -625,10 +622,8 @@ export component IconPickerDialog inherits Rectangle {
         height: min(500px, root.height - 40px);
         x: (root.width - self.width) / 2;
         y: (root.height - self.height) / 2;
-        border-radius: 8px;
-        border-width: 1px;
-        border-color: Theme.field-border;
-        background: Theme.bg;
+        border-radius: Theme.shape-xl;
+        background: Theme.surface-container-high;
         drop-shadow-blur: 24px;
         drop-shadow-color: #00000088;
         drop-shadow-offset-y: 6px;
@@ -655,10 +650,12 @@ export component IconPickerDialog inherits Rectangle {
                 }
 
                 close := Rectangle {
-                    width: 26px;
-                    height: 26px;
-                    border-radius: 4px;
-                    background: close-touch.has-hover ? Theme.hover : transparent;
+                    width: 32px;
+                    height: 32px;
+                    border-radius: 16px;
+                    background: close-touch.has-hover
+                        ? Theme.on-surface.with-alpha(Theme.state-hover)
+                        : transparent;
 
                     Text {
                         text: "×";
@@ -686,7 +683,7 @@ export component IconPickerDialog inherits Rectangle {
                 // ── Categories ───────────────────────────────────────
                 categories-list := Rectangle {
                     width: 136px;
-                    background: Theme.sidebar-bg;
+                    background: Theme.surface-container;
 
                     category-scroll := ScrollArea {
                         content-width: parent.width;
@@ -700,10 +697,13 @@ export component IconPickerDialog inherits Rectangle {
                             spacing: 1px;
 
                             for name in root.categories : Rectangle {
-                                height: 28px;
+                                height: 32px;
+                                border-radius: 16px;
                                 background: name == root.category
-                                    ? Theme.selected
-                                    : (category-touch.has-hover ? Theme.hover : transparent);
+                                    ? Theme.secondary-container
+                                    : (category-touch.has-hover
+                                        ? Theme.on-surface.with-alpha(Theme.state-hover)
+                                        : transparent);
 
                                 Text {
                                     x: 12px;
@@ -739,11 +739,9 @@ export component IconPickerDialog inherits Rectangle {
                         spacing: 8px;
 
                         search-box := Rectangle {
-                            height: 30px;
-                            border-radius: 4px;
-                            border-width: 1px;
-                            border-color: Theme.field-border;
-                            background: Theme.field-bg;
+                            height: 36px;
+                            border-radius: 18px;
+                            background: Theme.surface-container-high;
 
                             HorizontalLayout {
                                 padding-left: 10px;
@@ -790,12 +788,10 @@ export component IconPickerDialog inherits Rectangle {
                             spacing: 6px;
 
                             image-box := Rectangle {
-                                height: 30px;
+                                height: 36px;
                                 horizontal-stretch: 1;
-                                border-radius: 4px;
-                                border-width: 1px;
-                                border-color: Theme.field-border;
-                                background: Theme.field-bg;
+                                border-radius: 18px;
+                                background: Theme.surface-container-high;
 
                                 HorizontalLayout {
                                     padding-left: 10px;
