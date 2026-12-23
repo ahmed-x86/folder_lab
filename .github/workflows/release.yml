@@ -1,0 +1,384 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - "*"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+env:
+  CARGO_TERM_COLOR: always
+  BIN_NAME: folder-lab
+
+jobs:
+  build-linux:
+    name: build (linux/ubuntu, ${{ matrix.arch }})
+    runs-on: ${{ matrix.runner }}
+    strategy:
+      fail-fast: false
+      matrix:
+        # The oldest available Ubuntu runners are used on purpose: a binary
+        # linked against an old glibc runs on newer distributions too.
+        include:
+          - arch: x86_64
+            deb: amd64
+            runner: ubuntu-22.04
+          - arch: arm64
+            deb: arm64
+            runner: ubuntu-22.04-arm
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Install build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            pkg-config libfontconfig-dev libfreetype-dev libxkbcommon-dev \
+            libxkbcommon-x11-dev libwayland-dev libx11-dev libxcb1-dev \
+            libgl1-mesa-dev desktop-file-utils appstream
+
+      # Fails the release if the desktop entry or the AppStream file is invalid.
+      - name: Validate desktop integration files
+        if: matrix.arch == 'x86_64'
+        run: make check
+
+      - name: Install Rust
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache cargo
+        uses: Swatinem/rust-cache@v2
+
+      # --profile dist is the size-optimized profile from Cargo.toml:
+      # opt-level "z", fat LTO, one codegen unit, abort on panic and stripped
+      # symbols. It is much slower to build, but produces the smallest binary.
+      - name: Build
+        run: cargo build --profile dist --locked
+
+      - name: Package portable tarball
+        run: |
+          VERSION=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)
+          NAME="${BIN_NAME}-${VERSION}-linux-${{ matrix.arch }}"
+          mkdir -p dist "dist/${NAME}"
+          cp "target/dist/${BIN_NAME}" "dist/${NAME}/"
+          # Makefile + data/ let the tarball install itself with desktop
+          # integration:  sudo make install PREFIX=/usr BIN=./folder-lab
+          cp -r Makefile data LICENSE README.md "dist/${NAME}/"
+          tar -C dist -czf "dist/${NAME}.tar.gz" "${NAME}"
+          rm -rf "dist/${NAME}"
+
+      - name: Package deb
+        run: |
+          VERSION=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)
+          DPKG_ARCH="${{ matrix.deb }}"
+          mkdir -p pkg-deb/DEBIAN
+          make install DESTDIR="$PWD/pkg-deb" PREFIX=/usr BIN="target/dist/${BIN_NAME}"
+          # Debian policy: man pages are gzipped and the license is the
+          # "copyright" file in the doc directory.
+          gzip -9n pkg-deb/usr/share/man/man1/folder-lab.1
+          install -Dm644 LICENSE pkg-deb/usr/share/doc/folder-lab/copyright
+          rm -rf pkg-deb/usr/share/licenses
+          (cd pkg-deb && find usr -type f -exec md5sum {} + > DEBIAN/md5sums)
+          SIZE=$(du -sk pkg-deb/usr | cut -f1)
+          cat > pkg-deb/DEBIAN/control <<EOF
+          Package: ${BIN_NAME}
+          Version: ${VERSION}
+          Section: utils
+          Priority: optional
+          Architecture: ${DPKG_ARCH}
+          Installed-Size: ${SIZE}
+          Maintainer: ahmed-x86 <ahmdansmr7@gmail.com>
+          Depends: libc6, libfontconfig1, libfreetype6, libexpat1, libpng16-16, zlib1g, libbz2-1.0, libbrotli1
+          Recommends: shared-mime-info, hicolor-icon-theme
+          Homepage: https://github.com/${GITHUB_REPOSITORY}
+          Description: File manager for Linux
+           Folder Lab is a file manager for Linux built with Rust and Slint.
+           It browses drives, folders, the XDG Trash and recent files, opens
+           items with their default application and integrates with the
+           desktop through freedesktop.org D-Bus interfaces.
+          EOF
+          dpkg-deb --root-owner-group --build pkg-deb "dist/${BIN_NAME}_${VERSION}_${DPKG_ARCH}.deb"
+          ls -l dist
+
+      - name: Upload artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: folder-lab-linux-${{ matrix.arch }}
+          path: dist/*
+          if-no-files-found: error
+
+  build-arch:
+    name: build (archlinux)
+    runs-on: ubuntu-22.04
+    container: archlinux:base-devel
+    steps:
+      - name: Install build dependencies
+        run: |
+          pacman -Syu --noconfirm --needed \
+            git pkg-config fontconfig freetype2 libxkbcommon wayland libx11 \
+            libxcb mesa rust zstd
+
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Build
+        run: cargo build --profile dist --locked
+
+      - name: Package (pacman)
+        run: |
+          VERSION=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)
+          mkdir -p dist pkg
+          make install DESTDIR="$PWD/pkg" PREFIX=/usr BIN="target/dist/${BIN_NAME}"
+          SIZE=$(du -sb pkg/usr | cut -f1)
+          cat > pkg/.PKGINFO <<EOF
+          pkgname = ${BIN_NAME}
+          pkgbase = ${BIN_NAME}
+          pkgver = ${VERSION}-1
+          pkgdesc = File manager for Linux, built with Rust and Slint
+          url = https://github.com/${GITHUB_REPOSITORY}
+          builddate = $(date +%s)
+          packager = GitHub Actions
+          size = ${SIZE}
+          arch = x86_64
+          depend = glibc
+          depend = gcc-libs
+          depend = fontconfig
+          depend = freetype2
+          depend = expat
+          depend = libpng
+          depend = zlib
+          depend = bzip2
+          depend = brotli
+          depend = hicolor-icon-theme
+          depend = shared-mime-info
+          license = GPL-3.0-only
+          EOF
+          (cd pkg && bsdtar -czf .MTREE --format=mtree \
+            --options='!all,use-set,type,uid,gid,mode,time,size,md5,sha256,link' \
+            .PKGINFO usr)
+          (cd pkg && tar --zstd -cf "../dist/${BIN_NAME}-${VERSION}-1-x86_64.pkg.tar.zst" \
+            .PKGINFO .MTREE usr)
+          ls -l dist
+
+      - name: Upload artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: folder-lab-archlinux
+          path: dist/*.pkg.tar.zst
+          if-no-files-found: error
+
+  build-fedora:
+    name: build (fedora, ${{ matrix.arch }})
+    runs-on: ${{ matrix.runner }}
+    container: fedora:latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: x86_64
+            runner: ubuntu-22.04
+          - arch: arm64
+            runner: ubuntu-22.04-arm
+    steps:
+      # git is needed by actions/checkout, so it is installed together with the
+      # build dependencies in a single dnf transaction: every extra dnf call
+      # re-downloads the Fedora repository metadata, which is the slow part on
+      # this job. Weak dependencies (docs, recommended extras) are not needed
+      # to build and are skipped, and parallel downloads speed up the many
+      # small packages.
+      - name: Install build dependencies
+        run: |
+          dnf install -y --setopt=install_weak_deps=False \
+            --setopt=max_parallel_downloads=10 \
+            git curl gcc gcc-c++ make pkgconf-pkg-config \
+            fontconfig-devel freetype-devel libxkbcommon-devel wayland-devel \
+            libX11-devel libxcb-devel mesa-libGL-devel rpm-build
+
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      # rustup instead of the Fedora cargo/rust packages: the latter are a
+      # ~288 MiB download (rust-std-static alone is 176 MiB), the largest
+      # dependency of this job.
+      - name: Install Rust
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache cargo
+        uses: Swatinem/rust-cache@v2
+
+      - name: Build
+        run: cargo build --profile dist --locked
+
+      - name: Package (rpm)
+        run: |
+          VERSION=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)
+          mkdir -p dist rpmbuild/BUILD rpmbuild/RPMS stage
+          make install DESTDIR="$PWD/stage" PREFIX=/usr BIN="target/dist/${BIN_NAME}"
+          rpmbuild -bb --define "_topdir $PWD/rpmbuild" \
+            --define "pkgversion ${VERSION}" --define "stagedir $PWD/stage" \
+            packaging/rpm/folder-lab.spec
+          cp rpmbuild/RPMS/*/*.rpm dist/
+          ls -l dist
+
+      - name: Upload artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: folder-lab-fedora-${{ matrix.arch }}
+          path: dist/*.rpm
+          if-no-files-found: error
+
+  build-void:
+    name: build (void glibc, ${{ matrix.arch }})
+    runs-on: ${{ matrix.runner }}
+    container: ghcr.io/void-linux/void-glibc-full:latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: x86_64
+            varch: x86_64
+            runner: ubuntu-22.04
+          - arch: arm64
+            varch: aarch64
+            runner: ubuntu-22.04-arm
+    steps:
+      - name: Install git
+        run: |
+          xbps-install -Syu xbps
+          xbps-install -y git
+
+      - name: Install build dependencies
+        run: |
+          xbps-install -y \
+            base-devel rust cargo pkg-config fontconfig-devel freetype-devel \
+            libxkbcommon-devel wayland-devel libX11-devel libxcb-devel MesaLib-devel
+
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Build
+        run: cargo build --profile dist --locked
+
+      - name: Package (xbps)
+        run: |
+          VERSION=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)
+          mkdir -p dist pkg
+          make install DESTDIR="$PWD/pkg" PREFIX=/usr BIN="target/dist/${BIN_NAME}"
+          (cd pkg && xbps-create -A "${{ matrix.varch }}" -n "${BIN_NAME}-${VERSION}_1" \
+            -s "File manager for Linux" \
+            -H "https://github.com/${GITHUB_REPOSITORY}" \
+            -l GPL-3.0-only \
+            -D "fontconfig" -D "glibc" -D "expat" -D "libpng" -D "zlib" -D "bzip2" -D "brotli" -D "hicolor-icon-theme" -D "shared-mime-info" . \
+            && mv *.xbps ../dist/)
+          ls -l dist
+
+      - name: Upload artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: folder-lab-void-glibc-${{ matrix.arch }}
+          path: dist/*.xbps
+          if-no-files-found: error
+
+  build-void-musl:
+    name: build (void musl, ${{ matrix.arch }})
+    runs-on: ${{ matrix.runner }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: x86_64
+            varch: x86_64-musl
+            runner: ubuntu-22.04
+          - arch: arm64
+            varch: aarch64-musl
+            runner: ubuntu-22.04-arm
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      # The musl image cannot run the glibc-linked Node.js used by GitHub
+      # actions, so it is only used for the build and packaging.
+      - name: Build and package in Void musl container
+        run: |
+          mkdir -p dist
+          docker run --rm -v "$PWD":/src -w /src \
+            -e VERSION=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1) \
+            -e REPO="${GITHUB_REPOSITORY}" \
+            -e VARCH="${{ matrix.varch }}" \
+            ghcr.io/void-linux/void-musl-full:latest sh -c '
+              xbps-install -Syu xbps &&
+              xbps-install -y base-devel rust cargo pkg-config fontconfig-devel \
+                freetype-devel libxkbcommon-devel wayland-devel libX11-devel \
+                libxcb-devel MesaLib-devel &&
+              cargo build --profile dist --locked &&
+              make install DESTDIR=/src/pkg PREFIX=/usr BIN=target/dist/folder-lab &&
+              cd pkg &&
+              xbps-create -A "${VARCH}" -n "folder-lab-${VERSION}_1" \
+                -s "File manager for Linux" \
+                -H "https://github.com/${REPO}" \
+                -l GPL-3.0-only \
+                -D fontconfig -D musl -D expat -D libpng -D zlib -D bzip2 -D brotli -D hicolor-icon-theme -D shared-mime-info . &&
+              mv *.xbps ../dist/
+            '
+
+      - name: Upload artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: folder-lab-void-musl-${{ matrix.arch }}
+          path: dist/*.xbps
+          if-no-files-found: error
+
+  release:
+    name: Publish release
+    needs: [build-linux, build-arch, build-fedora, build-void, build-void-musl]
+    if: startsWith(github.ref, 'refs/tags/')
+    runs-on: ubuntu-22.04
+    steps:
+      - name: Download artifacts
+        uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+
+      - name: Write download table
+        run: |
+          {
+            echo "| Name | Format | Arch | Size | SHA256 |"
+            echo "| --- | --- | --- | --- | --- |"
+            for path in $(ls -1 dist | sort); do
+              case "$path" in
+                *aarch64*|*arm64*) arch="arm64" ;;
+                *x86_64*|*amd64*) arch="x86_64" ;;
+                *) arch="-" ;;
+              esac
+              case "$path" in
+                *.pkg.tar.zst) format="pkg.tar.zst" ;;
+                *.deb) format="deb" ;;
+                *.rpm) format="rpm" ;;
+                *.xbps) format="xbps" ;;
+                *.tar.gz) format="tar.gz" ;;
+                *) format="-" ;;
+              esac
+              size=$(du -h "dist/$path" | cut -f1)
+              sha=$(sha256sum "dist/$path" | cut -d' ' -f1)
+              url="https://github.com/${GITHUB_REPOSITORY}/releases/download/${GITHUB_REF_NAME}/${path}"
+              echo "| $path | $format | $arch | [${size} ⬇](${url}) | \`$sha\` |"
+            done
+          } > release.md
+          cat release.md
+
+      - name: Create release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if gh release view "${GITHUB_REF_NAME}" -R "${GITHUB_REPOSITORY}" >/dev/null 2>&1; then
+            gh release upload "${GITHUB_REF_NAME}" dist/* -R "${GITHUB_REPOSITORY}" --clobber
+            gh release edit "${GITHUB_REF_NAME}" -R "${GITHUB_REPOSITORY}" --notes-file release.md
+          else
+            gh release create "${GITHUB_REF_NAME}" dist/* \
+              -R "${GITHUB_REPOSITORY}" \
+              --title "${GITHUB_REF_NAME}" --notes-file release.md
+          fi
