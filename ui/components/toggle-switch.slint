@@ -1,0 +1,22 @@
+import { Theme } from "../theme.slint";
+
+// Material 3 switch (display only: the parent handles clicks).
+export component ToggleSwitch inherits Rectangle {
+    in property <bool> checked;
+    width: 52px;
+    height: 32px;
+    border-radius: 16px;
+    border-width: root.checked ? 0px : 2px;
+    border-color: Theme.text-muted;
+    background: root.checked ? Theme.primary : Theme.surface-container-highest;
+
+    Rectangle {
+        x: root.checked ? 24px : 8px;
+        y: (parent.height - self.height) / 2;
+        width: root.checked ? 24px : 16px;
+        height: self.width;
+        border-radius: self.width / 2;
+        background: root.checked ? Theme.on-primary : Theme.text-secondary;
+        animate x, width { duration: 180ms; easing: ease-out; }
+    }
+}
