@@ -45,14 +45,14 @@ export component ScrollArea inherits Rectangle {
     property <bool> v-needed: root.v-max > 0px;
 
     if root.v-needed : Rectangle {
-        width: v-track.has-hover || v-thumb-touch.pressed ? 10px : 6px;
+        width: v-track.has-hover || v-thumb-touch.pressed ? 8px : 4px;
         x: parent.width - self.width - 3px;
         y: 3px;
         height: parent.height - 6px;
         border-radius: self.width / 2;
         background: transparent;
 
-        animate width { duration: 100ms; }
+        animate width { duration: 150ms; }
 
         v-track := TouchArea {
             width: parent.width;
@@ -67,8 +67,8 @@ export component ScrollArea inherits Rectangle {
             y: root.v-max > 0px ? (-root.content-y / root.v-max) * (self.track-h - self.height) : 0px;
             border-radius: self.width / 2;
             background: v-thumb-touch.pressed
-                ? Theme.accent
-                : (v-thumb-touch.has-hover || v-track.has-hover ? Theme.hover.mix(Theme.accent, 0.35) : Theme.separator);
+                ? Theme.primary
+                : Theme.on-surface-variant.with-alpha(v-thumb-touch.has-hover || v-track.has-hover ? 0.55 : 0.38);
 
             v-thumb-touch := TouchArea {
                 property <length> press-content-y;
@@ -99,14 +99,14 @@ export component ScrollArea inherits Rectangle {
     property <bool> h-needed: root.h-max > 0px;
 
     if root.h-needed : Rectangle {
-        height: h-track.has-hover || h-thumb-touch.pressed ? 10px : 6px;
+        height: h-track.has-hover || h-thumb-touch.pressed ? 8px : 4px;
         y: parent.height - self.height - 3px;
         x: 3px;
         width: parent.width - 6px - (root.v-needed ? 10px : 0px);
         border-radius: self.height / 2;
         background: transparent;
 
-        animate height { duration: 100ms; }
+        animate height { duration: 150ms; }
 
         h-track := TouchArea {
             width: parent.width;
@@ -121,8 +121,8 @@ export component ScrollArea inherits Rectangle {
             x: root.h-max > 0px ? (-root.content-x / root.h-max) * (self.track-w - self.width) : 0px;
             border-radius: self.height / 2;
             background: h-thumb-touch.pressed
-                ? Theme.accent
-                : (h-thumb-touch.has-hover || h-track.has-hover ? Theme.hover.mix(Theme.accent, 0.35) : Theme.separator);
+                ? Theme.primary
+                : Theme.on-surface-variant.with-alpha(h-thumb-touch.has-hover || h-track.has-hover ? 0.55 : 0.38);
 
             h-thumb-touch := TouchArea {
                 property <length> press-content-x;
