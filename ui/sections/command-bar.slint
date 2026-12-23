@@ -1,59 +1,10 @@
 import { Theme } from "../theme.slint";
-import { Glyph } from "../components/glyph.slint";
 import { ViewMode, SortField, SortOrder } from "../types.slint";
-
-component ToolbarButton inherits Rectangle {
-    in property <image> icon;
-    in property <string> label: "";
-    in property <bool> enabled: true;
-    in property <bool> active: false;
-    in property <bool> has-dropdown: false;
-    callback clicked();
-
-    height: 32px;
-    border-radius: 4px;
-    background: root.active
-        ? Theme.selected
-        : (touch.has-hover && root.enabled ? Theme.hover : transparent);
-    opacity: root.enabled ? 1.0 : 0.4;
-
-    HorizontalLayout {
-        padding-left: root.label != "" ? 8px : 7px;
-        padding-right: root.label != "" ? 8px : 7px;
-        spacing: 6px;
-        alignment: center;
-
-        Glyph {
-            source: root.icon;
-            icon-size: 16px;
-            tint: root.active ? Theme.accent : Theme.mono-tint;
-        }
-
-        if root.label != "" : Text {
-            text: root.label;
-            font-size: 12px;
-            color: root.active ? Theme.accent : Theme.text;
-            vertical-alignment: center;
-        }
-
-        if root.has-dropdown : Glyph {
-            source: @image-url("../icons/chevron-down.svg");
-            icon-size: 8px;
-            tint: Theme.mono-tint;
-            faded: 0.6;
-        }
-    }
-
-    touch := TouchArea {
-        enabled: root.enabled;
-        mouse-cursor: MouseCursor.pointer;
-        clicked => { root.clicked(); }
-    }
-}
+import { ToolbarButton } from "../components/toolbar-button.slint";
 
 export component CommandBar inherits Rectangle {
-    height: 44px;
-    background: Theme.ribbon-bg;
+    height: 52px;
+    background: Theme.surface-container-low;
 
     in property <bool> has-selection: false;
     in property <bool> can-paste: false;
@@ -83,11 +34,11 @@ export component CommandBar inherits Rectangle {
     private property <bool> sort-menu-open: false;
 
     HorizontalLayout {
-        padding-left: 10px;
-        padding-right: 10px;
-        padding-top: 6px;
-        padding-bottom: 6px;
-        spacing: 4px;
+        padding-left: 12px;
+        padding-right: 12px;
+        padding-top: 8px;
+        padding-bottom: 8px;
+        spacing: 6px;
 
         // + New Folder
         ToolbarButton {
@@ -98,7 +49,7 @@ export component CommandBar inherits Rectangle {
             clicked => { root.new-folder(); }
         }
 
-        Rectangle { width: 1px; height: 20px; background: Theme.separator; }
+        Rectangle { width: 1px; height: 24px; background: Theme.outline-variant; }
 
         // Cut
         ToolbarButton {
@@ -141,7 +92,7 @@ export component CommandBar inherits Rectangle {
             clicked => { root.delete(); }
         }
 
-        Rectangle { width: 1px; height: 20px; background: Theme.separator; }
+        Rectangle { width: 1px; height: 24px; background: Theme.outline-variant; }
 
         // Sort menu button
         sort-btn := ToolbarButton {
@@ -190,26 +141,27 @@ export component CommandBar inherits Rectangle {
     // Sort Dropdown Menu
     if root.sort-menu-open : Rectangle {
         x: sort-btn.x;
-        y: parent.height + 2px;
-        width: 160px;
-        border-radius: 6px;
-        border-width: 1px;
-        border-color: Theme.field-border;
-        background: Theme.field-bg;
+        y: parent.height + 4px;
+        width: 168px;
+        border-radius: Theme.shape-xs;
+        background: Theme.surface-container-high;
+        drop-shadow-blur: 12px;
+        drop-shadow-color: #00000044;
+        drop-shadow-offset-y: 3px;
         z: 100;
 
         VerticalLayout {
             padding: 4px;
-            spacing: 2px;
+            spacing: 1px;
 
             menu-name := Rectangle {
-                height: 26px;
-                border-radius: 4px;
-                background: touch-name.has-hover ? Theme.hover : (root.sort-field == SortField.Name ? Theme.selected : transparent);
+                height: 32px;
+                border-radius: 8px;
+                background: touch-name.has-hover ? Theme.on-surface.with-alpha(Theme.state-hover) : (root.sort-field == SortField.Name ? Theme.secondary-container : transparent);
                 HorizontalLayout {
-                    padding-left: 8px;
+                    padding-left: 12px;
                     spacing: 6px;
-                    Text { text: "Name"; font-size: 11px; color: Theme.text; vertical-alignment: center; }
+                    Text { text: "Name"; font-size: 12px; color: Theme.text; vertical-alignment: center; }
                 }
                 touch-name := TouchArea {
                     clicked => {
@@ -221,13 +173,13 @@ export component CommandBar inherits Rectangle {
             }
 
             menu-date := Rectangle {
-                height: 26px;
-                border-radius: 4px;
-                background: touch-date.has-hover ? Theme.hover : (root.sort-field == SortField.Date ? Theme.selected : transparent);
+                height: 32px;
+                border-radius: 8px;
+                background: touch-date.has-hover ? Theme.on-surface.with-alpha(Theme.state-hover) : (root.sort-field == SortField.Date ? Theme.secondary-container : transparent);
                 HorizontalLayout {
-                    padding-left: 8px;
+                    padding-left: 12px;
                     spacing: 6px;
-                    Text { text: "Date modified"; font-size: 11px; color: Theme.text; vertical-alignment: center; }
+                    Text { text: "Date modified"; font-size: 12px; color: Theme.text; vertical-alignment: center; }
                 }
                 touch-date := TouchArea {
                     clicked => {
@@ -239,13 +191,13 @@ export component CommandBar inherits Rectangle {
             }
 
             menu-type := Rectangle {
-                height: 26px;
-                border-radius: 4px;
-                background: touch-type.has-hover ? Theme.hover : (root.sort-field == SortField.Type ? Theme.selected : transparent);
+                height: 32px;
+                border-radius: 8px;
+                background: touch-type.has-hover ? Theme.on-surface.with-alpha(Theme.state-hover) : (root.sort-field == SortField.Type ? Theme.secondary-container : transparent);
                 HorizontalLayout {
-                    padding-left: 8px;
+                    padding-left: 12px;
                     spacing: 6px;
-                    Text { text: "Type"; font-size: 11px; color: Theme.text; vertical-alignment: center; }
+                    Text { text: "Type"; font-size: 12px; color: Theme.text; vertical-alignment: center; }
                 }
                 touch-type := TouchArea {
                     clicked => {
@@ -257,13 +209,13 @@ export component CommandBar inherits Rectangle {
             }
 
             menu-size := Rectangle {
-                height: 26px;
-                border-radius: 4px;
-                background: touch-size.has-hover ? Theme.hover : (root.sort-field == SortField.Size ? Theme.selected : transparent);
+                height: 32px;
+                border-radius: 8px;
+                background: touch-size.has-hover ? Theme.on-surface.with-alpha(Theme.state-hover) : (root.sort-field == SortField.Size ? Theme.secondary-container : transparent);
                 HorizontalLayout {
-                    padding-left: 8px;
+                    padding-left: 12px;
                     spacing: 6px;
-                    Text { text: "Size"; font-size: 11px; color: Theme.text; vertical-alignment: center; }
+                    Text { text: "Size"; font-size: 12px; color: Theme.text; vertical-alignment: center; }
                 }
                 touch-size := TouchArea {
                     clicked => {
@@ -274,16 +226,16 @@ export component CommandBar inherits Rectangle {
                 }
             }
 
-            Rectangle { height: 1px; background: Theme.separator; }
+            Rectangle { height: 1px; background: Theme.outline-variant; }
 
             menu-asc := Rectangle {
-                height: 26px;
-                border-radius: 4px;
-                background: touch-asc.has-hover ? Theme.hover : (root.sort-order == SortOrder.Ascending ? Theme.selected : transparent);
+                height: 32px;
+                border-radius: 8px;
+                background: touch-asc.has-hover ? Theme.on-surface.with-alpha(Theme.state-hover) : (root.sort-order == SortOrder.Ascending ? Theme.secondary-container : transparent);
                 HorizontalLayout {
-                    padding-left: 8px;
+                    padding-left: 12px;
                     spacing: 6px;
-                    Text { text: "Ascending"; font-size: 11px; color: Theme.text; vertical-alignment: center; }
+                    Text { text: "Ascending"; font-size: 12px; color: Theme.text; vertical-alignment: center; }
                 }
                 touch-asc := TouchArea {
                     clicked => {
@@ -295,13 +247,13 @@ export component CommandBar inherits Rectangle {
             }
 
             menu-desc := Rectangle {
-                height: 26px;
-                border-radius: 4px;
-                background: touch-desc.has-hover ? Theme.hover : (root.sort-order == SortOrder.Descending ? Theme.selected : transparent);
+                height: 32px;
+                border-radius: 8px;
+                background: touch-desc.has-hover ? Theme.on-surface.with-alpha(Theme.state-hover) : (root.sort-order == SortOrder.Descending ? Theme.secondary-container : transparent);
                 HorizontalLayout {
-                    padding-left: 8px;
+                    padding-left: 12px;
                     spacing: 6px;
-                    Text { text: "Descending"; font-size: 11px; color: Theme.text; vertical-alignment: center; }
+                    Text { text: "Descending"; font-size: 12px; color: Theme.text; vertical-alignment: center; }
                 }
                 touch-desc := TouchArea {
                     clicked => {
