@@ -1,0 +1,221 @@
+import { Theme } from "../theme.slint";
+import { ItemProperties } from "../types.slint";
+import { ModalButton } from "modal-button.slint";
+import { PermCheck } from "perm-check.slint";
+import { PropTab } from "prop-tab.slint";
+import { PropRow } from "prop-row.slint";
+
+export component PropertiesDialog inherits Rectangle {
+    in-out property <ItemProperties> props;
+
+    callback icon-clicked();
+    callback apply-permissions(bool, bool, bool, bool, bool, bool, bool, bool, bool);
+    callback closed();
+
+    property <int> tab: 0;
+
+    width: 100%;
+    height: 100%;
+    background: #00000066;
+
+    TouchArea {
+        width: 100%;
+        height: 100%;
+        clicked => { root.closed(); }
+    }
+
+    card := Rectangle {
+        width: min(540px, root.width - 40px);
+        height: layout.preferred-height;
+        x: (root.width - self.width) / 2;
+        y: (root.height - self.height) / 2;
+        border-radius: Theme.shape-xl;
+        background: Theme.surface-container-high;
+        drop-shadow-blur: 24px;
+        drop-shadow-color: #00000088;
+        drop-shadow-offset-y: 6px;
+
+        TouchArea {
+            width: 100%;
+            height: 100%;
+        }
+
+        layout := VerticalLayout {
+            padding: 16px;
+            spacing: 10px;
+
+            // ── Header: clickable icon + name ───────────────────────────
+            HorizontalLayout {
+                spacing: 12px;
+
+                icon-box := Rectangle {
+                    width: 52px;
+                    height: 52px;
+                    border-radius: 6px;
+                    background: icon-touch.has-hover ? Theme.on-surface.with-alpha(Theme.state-hover) : transparent;
+
+                    Image {
+                        x: 6px;
+                        y: 6px;
+                        width: 40px;
+                        height: 40px;
+                        source: root.props.icon;
+                        image-fit: ImageFit.contain;
+                    }
+
+                    icon-touch := TouchArea {
+                        mouse-cursor: MouseCursor.pointer;
+                        clicked => { root.icon-clicked(); }
+                    }
+                }
+
+                VerticalLayout {
+                    alignment: center;
+                    spacing: 2px;
+                    horizontal-stretch: 1;
+
+                    Text {
+                        text: root.props.name;
+                        font-size: 14px;
+                        font-weight: 600;
+                        color: Theme.text;
+                        overflow: TextOverflow.elide;
+                    }
+                    Text {
+                        text: root.props.file-type;
+                        font-size: 11px;
+                        color: Theme.text-secondary;
+                        overflow: TextOverflow.elide;
+                    }
+                }
+            }
+
+            // ── Tabs ───────────────────────────────────────────────────
+            HorizontalLayout {
+                spacing: 2px;
+
+                PropTab { label: "General"; active: root.tab == 0; clicked => { root.tab = 0; } }
+                PropTab { label: "Permissions"; active: root.tab == 1; clicked => { root.tab = 1; } }
+                PropTab { label: "Details"; active: root.tab == 2; clicked => { root.tab = 2; } }
+            }
+
+            Rectangle { height: 1px; background: Theme.separator; }
+
+            // ── General ───────────────────────────────────────────────
+            if root.tab == 0 : VerticalLayout {
+                spacing: 6px;
+                PropRow { label: "Type:"; value: root.props.file-type; }
+                PropRow { label: "Location:"; value: root.props.path; }
+                PropRow { label: "Size:"; value: root.props.size; }
+                PropRow { label: "Size on disk:"; value: root.props.size-on-disk; }
+                if root.props.items != "" : PropRow { label: "Contains:"; value: root.props.items; }
+                PropRow { label: "Modified:"; value: root.props.date-modified; }
+                PropRow { label: "Created:"; value: root.props.date-created; }
+                PropRow { label: "Accessed:"; value: root.props.date-accessed; }
+            }
+
+            // ── Permissions ───────────────────────────────────────────
+            if root.tab == 1 : VerticalLayout {
+                spacing: 6px;
+
+                HorizontalLayout {
+                    spacing: 8px;
+                    Text { text: "Owner / Group:"; font-size: 11px; color: Theme.text-secondary; width: 110px; }
+                    Text { text: "\{root.props.owner} : \{root.props.group}"; font-size: 11px; color: Theme.text; horizontal-stretch: 1; }
+                    if root.props.octal-mode != "" : Text { text: "chmod \{root.props.octal-mode}"; font-size: 11px; color: Theme.text-secondary; }
+                }
+
+                Rectangle { height: 6px; background: transparent; }
+
+                HorizontalLayout {
+                    spacing: 8px;
+                    Text { text: ""; width: 110px; }
+                    Text { text: "Read"; font-size: 11px; color: Theme.text-secondary; width: 52px; horizontal-alignment: center; }
+                    Text { text: "Write"; font-size: 11px; color: Theme.text-secondary; width: 52px; horizontal-alignment: center; }
+                    Text { text: "Exec"; font-size: 11px; color: Theme.text-secondary; width: 52px; horizontal-alignment: center; }
+                }
+
+                HorizontalLayout {
+                    spacing: 8px;
+                    Text { text: "Owner"; font-size: 11px; color: Theme.text; width: 110px; vertical-alignment: center; }
+                    HorizontalLayout { width: 52px; alignment: center; PermCheck { checked <=> root.props.owner-r; enabled: root.props.can-chmod; } }
+                    HorizontalLayout { width: 52px; alignment: center; PermCheck { checked <=> root.props.owner-w; enabled: root.props.can-chmod; } }
+                    HorizontalLayout { width: 52px; alignment: center; PermCheck { checked <=> root.props.owner-x; enabled: root.props.can-chmod; } }
+                }
+
+                HorizontalLayout {
+                    spacing: 8px;
+                    Text { text: "Group"; font-size: 11px; color: Theme.text; width: 110px; vertical-alignment: center; }
+                    HorizontalLayout { width: 52px; alignment: center; PermCheck { checked <=> root.props.group-r; enabled: root.props.can-chmod; } }
+                    HorizontalLayout { width: 52px; alignment: center; PermCheck { checked <=> root.props.group-w; enabled: root.props.can-chmod; } }
+                    HorizontalLayout { width: 52px; alignment: center; PermCheck { checked <=> root.props.group-x; enabled: root.props.can-chmod; } }
+                }
+
+                HorizontalLayout {
+                    spacing: 8px;
+                    Text { text: "Others"; font-size: 11px; color: Theme.text; width: 110px; vertical-alignment: center; }
+                    HorizontalLayout { width: 52px; alignment: center; PermCheck { checked <=> root.props.other-r; enabled: root.props.can-chmod; } }
+                    HorizontalLayout { width: 52px; alignment: center; PermCheck { checked <=> root.props.other-w; enabled: root.props.can-chmod; } }
+                    HorizontalLayout { width: 52px; alignment: center; PermCheck { checked <=> root.props.other-x; enabled: root.props.can-chmod; } }
+                }
+
+                if !root.props.can-chmod : Text {
+                    text: "You are not allowed to change permissions of this item.";
+                    font-size: 11px;
+                    color: Theme.text-muted;
+                }
+            }
+
+            // ── Details ───────────────────────────────────────────────
+            if root.tab == 2 : VerticalLayout {
+                spacing: 6px;
+                PropRow { label: "Type:"; value: root.props.file-type; }
+                PropRow { label: "MIME type:"; value: root.props.mime-type; }
+                PropRow { label: "Size:"; value: root.props.size; }
+                PropRow { label: "Size on disk:"; value: root.props.size-on-disk; }
+                if root.props.items != "" : PropRow { label: "Contains:"; value: root.props.items; }
+                PropRow { label: "Modified:"; value: root.props.date-modified; }
+                PropRow { label: "Created:"; value: root.props.date-created; }
+                PropRow { label: "Accessed:"; value: root.props.date-accessed; }
+                PropRow { label: "Filesystem:"; value: root.props.fs-type; }
+                PropRow { label: "Mounted on:"; value: root.props.mount-point; }
+                PropRow { label: "Device:"; value: root.props.device; }
+                PropRow {
+                    label: "Free space:";
+                    value: root.props.total-space == ""
+                        ? "-"
+                        : "\{root.props.free-space} free of \{root.props.total-space}";
+                }
+            }
+
+            Rectangle { height: 1px; background: Theme.separator; }
+
+            HorizontalLayout {
+                alignment: end;
+                spacing: 8px;
+
+                if root.tab == 1 && root.props.can-chmod : ModalButton {
+                    label: "Apply";
+                    primary: true;
+                    clicked => {
+                        root.apply-permissions(
+                            root.props.owner-r,
+                            root.props.owner-w,
+                            root.props.owner-x,
+                            root.props.group-r,
+                            root.props.group-w,
+                            root.props.group-x,
+                            root.props.other-r,
+                            root.props.other-w,
+                            root.props.other-x,
+                        );
+                    }
+                }
+                ModalButton {
+                    label: "Close";
+                    clicked => { root.closed(); }
+                }
+            }
+        }
+    }
+}
