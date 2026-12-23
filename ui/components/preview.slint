@@ -1,0 +1,33 @@
+import { Theme } from "../theme.slint";
+import { Bar } from "bar.slint";
+
+// Miniature of the file manager, painted with the live theme.
+export component Preview inherits Rectangle {
+    height: self.width * 0.66;
+    border-radius: Theme.shape-l;
+    border-width: 1px;
+    border-color: Theme.outline;
+    background: Theme.bg;
+    clip: true;
+    Rectangle { x: 0; y: 0; width: 100%; height: 12%; background: Theme.tabs-bg;
+        Rectangle { x: parent.width * 4 / 100; y: parent.height * 25 / 100; width: 22%; height: 75%; border-radius: 8px; background: Theme.bg; }
+    }
+    Rectangle { x: 0; y: parent.height * 12 / 100; width: 100%; height: 11%; background: Theme.ribbon-bg;
+        Rectangle { x: parent.width * 4 / 100; y: parent.height * 20 / 100; width: 62%; height: 60%; border-radius: self.height / 2; background: Theme.field-bg; }
+        Rectangle { x: parent.width * 70 / 100; y: parent.height * 20 / 100; width: 26%; height: 60%; border-radius: self.height / 2; background: Theme.accent; }
+    }
+    Rectangle { x: 0; y: parent.height * 23 / 100; width: 26%; height: 77%; background: Theme.sidebar-bg;
+        Rectangle { x: parent.width * 8 / 100; y: parent.height * 6 / 100; width: 84%; height: 11%; border-radius: self.height / 2; background: Theme.secondary-container; }
+        for i in 4 : Bar { x: parent.width * 18 / 100; y: parent.height * (0.24 + i * 0.13); width: parent.width * 0.6; }
+    }
+    for i in 3 : Rectangle {
+        x: parent.width * (0.30 + i * 0.23);
+        y: parent.height * 0.30;
+        width: parent.width * 0.20;
+        height: parent.height * 0.30;
+        border-radius: 10px;
+        background: i == 1 ? Theme.secondary-container : Theme.surface-container-high;
+        Rectangle { x: parent.width * 25 / 100; y: parent.height * 18 / 100; width: 50%; height: 38%; border-radius: 6px; background: Theme.accent; }
+        Bar { x: parent.width * 18 / 100; y: parent.height * 0.72; width: parent.width * 0.64; background: Theme.text; }
+    }
+}
